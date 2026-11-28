@@ -17,6 +17,8 @@ import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestDa
 import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestData.inactive;
 import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestData.project;
 import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestData.repo;
+import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestData.uploadedAt;
+import static com.mediamarktsaturn.technolinator.housekeeping.HousekeepingTestData.withVersion;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -120,5 +122,79 @@ class ProjectStatePlannerTest {
         assertThat(new Change(project("p", "app", "org", "app"), Reason.REPOSITORY_ACTIVE).archive()).isFalse();
         assertThat(Reason.SUPERSEDED.archive).isTrue();
         assertThat(Reason.MODULE_REMOVED.logValue()).isEqualTo("module_removed");
+        assertThat(Reason.BRANCH_DELETED.archive).isTrue();
+        assertThat(Reason.BRANCH_DELETED.logValue()).isEqualTo("branch_deleted");
+    }
+
+    private static final Rules BRANCHES = new Rules(false, false, false, true);
+
+    private static HousekeepingUnit unitWithBranches() {
+        return HousekeepingUnit.of(RUN, repo("org", "app", false, "main"), List.of(
+            project("main", "app", "org", "app"),
+            withVersion(project("x", "app", "org", "app"), "feature/x"),
+            withVersion(project("y", "app", "org", "app"), "feature/y"),
+            withVersion(inactive(project("z", "app", "org", "app")), "feature/z")));
+    }
+
+    @Test
+    void archivesVersionsOfDeletedBranches() {
+        var unit = unitWithBranches();
+
+        assertThat(ProjectStatePlanner.mightApply(unit, BRANCHES)).isTrue();
+        assertThat(ProjectStatePlanner.needsBranches(unit, BRANCHES)).isTrue();
+        // archived versions and the one of the default branch don't need to be looked at
+        assertThat(ProjectStatePlanner.branchVersions(unit)).containsExactly("feature/x", "feature/y");
+        assertThat(ProjectStatePlanner.plan(unit, BRANCHES, Optional.empty(), Set.of("feature/x", "feature/z")).stream()
+            .map(change -> change.reason() + ":" + change.project().uuid()))
+            .containsExactly("BRANCH_DELETED:x");
+    }
+
+    @Test
+    void neverArchivesTheDefaultBranch() {
+        var unit = unitWithBranches();
+
+        assertThat(ProjectStatePlanner.plan(unit, BRANCHES, Optional.empty(), Set.of("main"))).isEmpty();
+    }
+
+    @Test
+    void leavesBranchesAloneIfTheRuleIsOffOrTheDefaultBranchIsUnknown() {
+        var unit = unitWithBranches();
+        var unknownDefault = HousekeepingUnit.of(RUN, repo("org", "app", false), List.of(
+            project("main", "app", "org", "app"), withVersion(project("x", "app", "org", "app"), "feature/x")));
+
+        assertThat(ProjectStatePlanner.needsBranches(unit, ALL)).isFalse();
+        assertThat(ProjectStatePlanner.plan(unit, ALL, Optional.empty(), Set.of("feature/x"))).isEmpty();
+        assertThat(ProjectStatePlanner.needsBranches(unknownDefault, BRANCHES)).isFalse();
+        assertThat(ProjectStatePlanner.plan(unknownDefault, BRANCHES, Optional.empty(), Set.of("feature/x"))).isEmpty();
+    }
+
+    @Test
+    void doesNotLookAtBranchesOfArchivedRepositories() {
+        var archived = HousekeepingUnit.of(RUN, repo("org", "app", true, "main"), List.of(
+            project("main", "app", "org", "app"), withVersion(project("x", "app", "org", "app"), "feature/x")));
+
+        assertThat(ProjectStatePlanner.needsBranches(archived, BRANCHES)).isFalse();
+        assertThat(ProjectStatePlanner.plan(archived, BRANCHES, Optional.empty(), Set.of("feature/x"))).isEmpty();
+    }
+
+    @Test
+    void toleratesProjectsWithoutVersion() {
+        var unit = HousekeepingUnit.of(RUN, repo("org", "app", false, "main"), List.of(
+            project("main", "app", "org", "app"),
+            withVersion(project("none", "app-other", "org", "app"), null),
+            inactive(withVersion(project("old", "app-old", "org", "app"), null))));
+
+        assertThat(ProjectStatePlanner.branchVersions(unit)).isEmpty();
+        assertThat(ProjectStatePlanner.plan(unit, new Rules(false, false, true, true), Optional.empty(), Set.of("feature/x"))).isEmpty();
+    }
+
+    @Test
+    void reactivatesTheDefaultBranchRatherThanTheLatestImportedVersion() {
+        var unit = HousekeepingUnit.of(RUN, repo("org", "app", false, "main"), List.of(
+            inactive(project("main", "app", "org", "app")),
+            uploadedAt(withVersion(inactive(project("x", "app", "org", "app")), "feature/x"), Instant.parse("2026-01-01T00:00:00Z"))));
+
+        assertThat(plan(unit, new Rules(false, false, true), Optional.empty())).containsExactly("REPOSITORY_ACTIVE:x");
+        assertThat(plan(unit, new Rules(false, false, true, true), Optional.empty())).containsExactly("REPOSITORY_ACTIVE:main");
     }
 }

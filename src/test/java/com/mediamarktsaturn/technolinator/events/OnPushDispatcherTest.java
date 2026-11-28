@@ -4,6 +4,7 @@ import com.mediamarktsaturn.technolinator.Command;
 import com.mediamarktsaturn.technolinator.ConfigBuilder;
 import com.mediamarktsaturn.technolinator.Result;
 import com.mediamarktsaturn.technolinator.TestUtil;
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.TechnolinatorConfig;
 import com.mediamarktsaturn.technolinator.handler.AnalysisProcessHandler;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackClientHttpException;
@@ -119,6 +120,40 @@ class OnPushDispatcherTest {
     }
 
     @Test
+    void testEligibilityOfBranchesToAnalyze() {
+        // Given
+        var dispatcher = new OnPushDispatcher();
+        dispatcher.enabledRepos = List.of();
+        dispatcher.branches = new BranchAnalysisConfig("release/.*", false, false);
+        var repository = Mockito.mock(GHRepository.class);
+        Mockito.when(repository.getName()).thenReturn("app");
+        Mockito.when(repository.getDefaultBranch()).thenReturn("main");
+
+        // When && Then
+        assertThat(dispatcher.eligibility(new PushEvent(repository, "refs/heads/main", "sha", Optional.empty())))
+            .isEqualTo(DispatcherBase.MetricStatusRepo.ELIGIBLE_FOR_ANALYSIS);
+        assertThat(dispatcher.eligibility(new PushEvent(repository, "refs/heads/release/1.0", "sha", Optional.empty())))
+            .isEqualTo(DispatcherBase.MetricStatusRepo.ELIGIBLE_FOR_ANALYSIS);
+        assertThat(dispatcher.eligibility(new PushEvent(repository, "refs/heads/feature/x", "sha", Optional.empty())))
+            .isEqualTo(DispatcherBase.MetricStatusRepo.NON_DEFAULT_BRANCH);
+        // tags are no branches, whatever their names
+        assertThat(dispatcher.eligibility(new PushEvent(repository, "refs/tags/release/1.0", "sha", Optional.empty())))
+            .isEqualTo(DispatcherBase.MetricStatusRepo.NON_DEFAULT_BRANCH);
+    }
+
+    @Test
+    void testOtherBranchesAreIgnoredByDefault() {
+        var dispatcher = new OnPushDispatcher();
+        dispatcher.enabledRepos = List.of();
+        var repository = Mockito.mock(GHRepository.class);
+        Mockito.when(repository.getName()).thenReturn("app");
+        Mockito.when(repository.getDefaultBranch()).thenReturn("main");
+
+        assertThat(dispatcher.eligibility(new PushEvent(repository, "refs/heads/release/1.0", "sha", Optional.empty())))
+            .isEqualTo(DispatcherBase.MetricStatusRepo.NON_DEFAULT_BRANCH);
+    }
+
+    @Test
     void testRepoEnabledConfig_noRestriction() {
         // Given
         var cur = new OnPushDispatcher();
@@ -212,6 +247,69 @@ class OnPushDispatcherTest {
             new Result.Failure<>(new DependencyTrackClientHttpException(503, "down")), tracking.repository(), Optional.of("sha-1"), metadata));
 
         Mockito.verifyNoInteractions(tracking.updater());
+    }
+
+    @Test
+    void testStatusOfOtherBranchesIsWrittenWithoutTrackingMetrics() {
+        var tracking = trackingDispatcher(true);
+        var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
+
+        TestUtil.await(tracking.dispatcher().reportAnalysisResult(
+            Result.success(Project.available("http://dtrack/projects/1", "1", Optional.empty())), tracking.repository(), Optional.of("sha-1"), metadata, false));
+
+        Mockito.verify(tracking.dispatcher()).createGHCommitStatus(Mockito.eq("sha-1"), any(), Mockito.eq(GHCommitState.SUCCESS), Mockito.eq("http://dtrack/projects/1"), Mockito.eq("SBOM available"), any());
+        Mockito.verifyNoInteractions(tracking.updater());
+    }
+
+    @Test
+    void testPushOfOtherBranchKeepsTheVerdictOfAPullRequest() {
+        var dispatcher = new OnPushDispatcher();
+        dispatcher.enabledCommitStatusWrite = true;
+        var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
+        var commit = Optional.of("sha-1");
+
+        var verdict = withLatestStatus("Vulnerabilities of severity high or above found: 1 critical, 0 high, 0 medium, 0 low");
+        assertThat(TestUtil.await(dispatcher.statusCommit(verdict, commit, false, metadata))).isEmpty();
+        // the default branch is not the head of a pull-request
+        assertThat(TestUtil.await(dispatcher.statusCommit(verdict, commit, true, metadata))).isEqualTo(commit);
+
+        for (var overridable : List.of("SBOM creation running, vulnerability status unknown", "SBOM available", "SBOM creation failed")) {
+            assertThat(TestUtil.await(dispatcher.statusCommit(withLatestStatus(overridable), commit, false, metadata))).isEqualTo(commit);
+        }
+
+        var failing = Mockito.mock(GHRepository.class);
+        Mockito.when(failing.listCommitStatuses("sha-1")).thenThrow(new IllegalStateException("GitHub down"));
+        assertThat(TestUtil.await(dispatcher.statusCommit(failing, commit, false, metadata))).isEqualTo(commit);
+    }
+
+    @Test
+    void testVerdictsOfPullRequests() {
+        assertThat(VulnerabilityCommitStatus.isVerdict(VulnerabilityCommitStatus.pending().description())).isFalse();
+        assertThat(VulnerabilityCommitStatus.isVerdict(VulnerabilityCommitStatus.failed(new IllegalStateException()).description())).isTrue();
+        assertThat(VulnerabilityCommitStatus.isVerdict(VulnerabilityCommitStatus.failed(new io.smallrye.mutiny.TimeoutException()).description())).isTrue();
+        assertThat(VulnerabilityCommitStatus.isVerdict(VulnerabilityCommitStatus.of(
+            Result.success(com.mediamarktsaturn.technolinator.sbom.VulnerabilitySummary.NONE),
+            com.mediamarktsaturn.technolinator.sbom.VulnerabilitySummary.Severity.HIGH).description())).isTrue();
+        assertThat(VulnerabilityCommitStatus.isVerdict("SBOM available, risk score 42, vulnerabilities: 1 critical, 2 high, 3 medium, 4 low")).isFalse();
+        assertThat(VulnerabilityCommitStatus.isVerdict(null)).isFalse();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static GHRepository withLatestStatus(String description) {
+        var repository = Mockito.mock(GHRepository.class);
+        var other = Mockito.mock(GHCommitStatus.class);
+        Mockito.when(other.getContext()).thenReturn("ci/build");
+        var status = Mockito.mock(GHCommitStatus.class);
+        Mockito.when(status.getContext()).thenReturn("Supply Chain Security");
+        Mockito.when(status.getDescription()).thenReturn(description);
+        var iterable = Mockito.mock(org.kohsuke.github.PagedIterable.class);
+        var iterator = Mockito.mock(org.kohsuke.github.PagedIterator.class);
+        Mockito.when(repository.listCommitStatuses("sha-1")).thenReturn(iterable);
+        Mockito.when(iterable.iterator()).thenReturn(iterator);
+        var remaining = new java.util.ArrayDeque<>(List.of(other, status));
+        Mockito.when(iterator.hasNext()).thenAnswer(invocation -> !remaining.isEmpty());
+        Mockito.when(iterator.next()).thenAnswer(invocation -> remaining.poll());
+        return repository;
     }
 
     @Test

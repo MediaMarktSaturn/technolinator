@@ -158,7 +158,7 @@ When your machine can't be reached from the internet, GitHub's events have to be
 4. Dependency-Track now has a project named like the repository, and the commit shows a *Supply Chain Security* status.
 5. Open a pull request: a comment with the vulnerability report appears (pull requests of bots are ignored by default).
 
-Only pushes to the **default branch** are analyzed and uploaded; other branches are ignored. Pull requests get a vulnerability report but aren't uploaded to Dependency-Track.
+Only pushes to the **default branch** are analyzed and uploaded by default; other branches are ignored. Pull requests get a vulnerability report but aren't uploaded to Dependency-Track. Both can be changed, see [Branches](Analysis.md#branches).
 Per-repository behavior can be tuned by [`.github/technolinator.yml`](Repository_Config.md).
 
 ## Logging
@@ -182,7 +182,7 @@ Metrics and a Grafana dashboard are described in [Runtime configuration](Runtime
 | Startup fails complaining about an unresolved/missing property       | One of the [minimal parameters](#3-minimal-configuration) isn't provided. The message names it. Check the `.env` file is mounted into the working directory `/data` and readable |
 | Startup or authentication fails because of the private key           | The key must be the full PEM content, including the `-----BEGIN`/`-----END` lines, newlines written as `\n` on a single line, without stray quotes or spaces |
 | No log output on a push                                              | *Recent Deliveries* of the GitHub App: wrong webhook URL/path, unreachable endpoint, or deliveries being rejected because the webhook secret differs from `QUARKUS_GITHUB_APP_WEBHOOK_SECRET` |
-| Event arrives, but the repository isn't analyzed                     | Log says *excluded by global config*: `APP_ENABLED_REPOS`. *Disabled by repo config*: `enable: false` in `.github/technolinator.yml`. *not eligible*: push wasn't to the default branch |
+| Event arrives, but the repository isn't analyzed                     | Log says *excluded by global config*: `APP_ENABLED_REPOS`. *Disabled by repo config*: `enable: false` in `.github/technolinator.yml`. *not eligible*: push wasn't to the default branch, nor to a branch matching `APP_BRANCHES_ANALYZE_PATTERN` |
 | No event arrives for a repository                                    | The app isn't installed for that repository (*Only select repositories*), or the event (*Push*, *Pull request*, *Repository*, *Release*) isn't subscribed |
 | Analysis runs, but the upload to Dependency-Track fails              | `DTRACK_URL`/`DTRACK_API_URL` reachable from within the container, API key valid and its team having the [permissions](#1-dependency-track-api-key) |
 | No commit status                                                     | The app needs *Commit statuses: Read and write*; `APP_COMMIT_STATUS_WRITE_ENABLED` must not be `false`                                       |

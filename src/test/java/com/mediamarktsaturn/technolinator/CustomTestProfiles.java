@@ -45,6 +45,16 @@ public class CustomTestProfiles {
         }
     }
 
+    public static class BranchAnalysisEnabled implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of(
+                "app.branches.analyze.pattern", "release/.*",
+                "app.pull_requests.upload_to_dtrack.enabled", "true"
+            );
+        }
+    }
+
     public static class ArchiveProjectsDisabled implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {

@@ -8,6 +8,7 @@ import com.mediamarktsaturn.technolinator.sbom.RepositoryProjectMatcher;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -26,9 +27,12 @@ import java.util.stream.Collectors;
  *     <li><b>archive removed modules</b>: the active child projects of an active repository, whose module isn't described by the repository's
  *     configuration anymore, see {@link ConfiguredModules}. A project with active descendants that aren't obsolete themselves is kept,
  *     as Dependency-Track rejects archiving it</li>
+ *     <li><b>archive deleted branches</b>: the active projects of an active repository, that are versions named like branches of it (analyzed on push,
+ *     or as pull-request, see {@code BranchAnalysisConfig}), which don't exist anymore. The versions of the default branch are never touched</li>
  *     <li><b>reactivate projects</b>: archived projects of an active repository, of which no version is active. Of several archived versions,
  *     the one with the latest BOM import, none if that can't be told. Children of removed modules (if that rule is on) and children whose parent
- *     stays archived, or gets archived, stay archived</li>
+ *     stays archived, or gets archived, stay archived. If the rule for deleted branches is on, only versions of the default branch are reactivated,
+ *     as the latest import might as well be the one of a deleted branch</li>
  * </ul>
  * Only projects definitely belonging to an active repository ({@link RepositoryProjectMatcher#select}) are touched by the latter two.
  * This is pure planning on the snapshot of the run, the {@link ProjectStateChanger} verifies it against the current state before changing anything.
@@ -45,6 +49,7 @@ final class ProjectStatePlanner {
         REPOSITORY_ARCHIVED(true, "the repository is archived"),
         REPOSITORY_GONE(true, "the repository doesn't exist anymore"),
         MODULE_REMOVED(true, "their module isn't part of the repository's configuration anymore"),
+        BRANCH_DELETED(true, "their branch doesn't exist anymore"),
         SUPERSEDED(true, "they can't be renamed, as the new name is taken already"),
         REPOSITORY_ACTIVE(false, "they belong to the active repository");
 
@@ -77,10 +82,14 @@ final class ProjectStatePlanner {
     /**
      * The switches of the rules
      */
-    record Rules(boolean archiveOrphaned, boolean archiveRemovedModules, boolean reactivate) {
+    record Rules(boolean archiveOrphaned, boolean archiveRemovedModules, boolean reactivate, boolean archiveDeletedBranches) {
+
+        Rules(boolean archiveOrphaned, boolean archiveRemovedModules, boolean reactivate) {
+            this(archiveOrphaned, archiveRemovedModules, reactivate, false);
+        }
 
         boolean any() {
-            return archiveOrphaned || archiveRemovedModules || reactivate;
+            return archiveOrphaned || archiveRemovedModules || reactivate || archiveDeletedBranches;
         }
     }
 
@@ -110,9 +119,37 @@ final class ProjectStatePlanner {
         return switch (unit.repositoryState()) {
             case ARCHIVED, GONE -> rules.archiveOrphaned() && !unit.activeProjects().isEmpty();
             case ACTIVE -> (rules.archiveRemovedModules() && unit.activeProjects().stream().anyMatch(ProjectStatePlanner::isChild))
-                || (rules.reactivate() && unit.projects().stream().anyMatch(project -> !project.active()));
+                || (rules.reactivate() && unit.projects().stream().anyMatch(project -> !project.active()))
+                || needsBranches(unit, rules);
             default -> false;
         };
+    }
+
+    /**
+     * @return whether {@link #plan} needs to know which of the branch versions of the unit's projects are gone, which costs requests to GitHub
+     */
+    static boolean needsBranches(HousekeepingUnit unit, Rules rules) {
+        return rules.archiveDeletedBranches() && unit.repositoryState() == GitHubRepositoryIndex.State.ACTIVE && !branchVersions(unit).isEmpty();
+    }
+
+    /**
+     * @return the versions of the active projects belonging to the unit's repository, that are not the default branch, in order of appearance.
+     * Empty if the default branch is not known.
+     */
+    static Set<String> branchVersions(HousekeepingUnit unit) {
+        var defaultBranch = defaultBranch(unit);
+        if (defaultBranch.isEmpty()) {
+            return Set.of();
+        }
+        return belonging(unit).stream()
+            .filter(DependencyTrackProject::active)
+            .map(DependencyTrackProject::version)
+            .filter(version -> version != null && !version.isBlank() && !version.equals(defaultBranch.get()))
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static Optional<String> defaultBranch(HousekeepingUnit unit) {
+        return unit.repository().map(GitHubRepo::defaultBranch).filter(branch -> !branch.isBlank());
     }
 
     /**
@@ -127,7 +164,21 @@ final class ProjectStatePlanner {
             return true;
         }
         // archived children of removed modules must not be reactivated
-        return rules.reactivate() && reactivations(unit, belonging, Set.of(), project -> false).stream().anyMatch(ProjectStatePlanner::isChild);
+        return rules.reactivate() && reactivations(unit, belonging, Set.of(), project -> true, project -> false).stream().anyMatch(ProjectStatePlanner::isChild);
+    }
+
+    /**
+     * @param modules         The configuration of the unit's repository, required if {@link #needsConfiguration} tells so
+     * @param missingBranches The branch versions found to be gone, see {@link #branchVersions}, only looked at if the rule for deleted branches is on
+     * @return the changes to make, archiving ones first
+     */
+    static List<Change> plan(HousekeepingUnit unit, Rules rules, Optional<ConfiguredModules> modules, Set<String> missingBranches) {
+        return switch (unit.repositoryState()) {
+            case ARCHIVED -> rules.archiveOrphaned() ? archiveAll(unit, Reason.REPOSITORY_ARCHIVED) : List.of();
+            case GONE -> rules.archiveOrphaned() ? archiveAll(unit, Reason.REPOSITORY_GONE) : List.of();
+            case ACTIVE -> planForActiveRepository(unit, rules, modules, missingBranches);
+            default -> List.of();
+        };
     }
 
     /**
@@ -135,19 +186,14 @@ final class ProjectStatePlanner {
      * @return the changes to make, archiving ones first
      */
     static List<Change> plan(HousekeepingUnit unit, Rules rules, Optional<ConfiguredModules> modules) {
-        return switch (unit.repositoryState()) {
-            case ARCHIVED -> rules.archiveOrphaned() ? archiveAll(unit, Reason.REPOSITORY_ARCHIVED) : List.of();
-            case GONE -> rules.archiveOrphaned() ? archiveAll(unit, Reason.REPOSITORY_GONE) : List.of();
-            case ACTIVE -> planForActiveRepository(unit, rules, modules);
-            default -> List.of();
-        };
+        return plan(unit, rules, modules, Set.of());
     }
 
     private static List<Change> archiveAll(HousekeepingUnit unit, Reason reason) {
         return unit.activeProjects().stream().map(project -> new Change(project, reason)).toList();
     }
 
-    private static List<Change> planForActiveRepository(HousekeepingUnit unit, Rules rules, Optional<ConfiguredModules> modules) {
+    private static List<Change> planForActiveRepository(HousekeepingUnit unit, Rules rules, Optional<ConfiguredModules> modules, Set<String> missingBranches) {
         if (modules.isEmpty() && needsConfiguration(unit, rules)) {
             throw new IllegalArgumentException("The configuration of the repository is required to plan " + unit.subject());
         }
@@ -158,13 +204,30 @@ final class ProjectStatePlanner {
             obsoleteModules(unit, belonging, modules.get()).forEach(project -> changes.add(new Change(project, Reason.MODULE_REMOVED)));
         }
 
+        if (rules.archiveDeletedBranches()) {
+            var defaultBranch = defaultBranch(unit);
+            var planned = changes.stream().map(change -> change.project().uuid()).collect(Collectors.toSet());
+            belonging.stream()
+                .filter(DependencyTrackProject::active)
+                .filter(project -> project.version() != null && defaultBranch.isPresent() && !defaultBranch.get().equals(project.version()))
+                .filter(project -> missingBranches.contains(project.version()))
+                .filter(project -> !planned.contains(project.uuid()))
+                .forEach(project -> changes.add(new Change(project, Reason.BRANCH_DELETED)));
+        }
+
         if (rules.reactivate()) {
             var archiving = changes.stream().map(change -> change.project().uuid()).collect(Collectors.toSet());
             // modules removed from git stay archived, regardless of whether the configuration enables the analysis
             Predicate<DependencyTrackProject> excluded = rules.archiveRemovedModules() && modules.isPresent()
                 ? project -> isChild(project) && !modules.get().describes(project)
                 : project -> false;
-            reactivations(unit, belonging, archiving, excluded).forEach(project -> changes.add(new Change(project, Reason.REPOSITORY_ACTIVE)));
+            Predicate<DependencyTrackProject> eligible = project -> true;
+            if (rules.archiveDeletedBranches()) {
+                // the default branch is the one to be active, the latest import might be the one of a branch
+                var defaultBranch = defaultBranch(unit);
+                eligible = project -> defaultBranch.isEmpty() || defaultBranch.get().equals(project.version());
+            }
+            reactivations(unit, belonging, archiving, eligible, excluded).forEach(project -> changes.add(new Change(project, Reason.REPOSITORY_ACTIVE)));
         }
         return List.copyOf(changes);
     }
@@ -192,19 +255,21 @@ final class ProjectStatePlanner {
 
     /**
      * @param archiving uuids of the projects that get archived
+     * @param eligible  versions that are considered for being reactivated, the others are left alone
      * @param excluded  projects that must stay archived
      */
     private static List<DependencyTrackProject> reactivations(HousekeepingUnit unit, List<DependencyTrackProject> belonging, Set<String> archiving,
-                                                              Predicate<DependencyTrackProject> excluded) {
+                                                              Predicate<DependencyTrackProject> eligible, Predicate<DependencyTrackProject> excluded) {
         var byName = new LinkedHashMap<String, List<DependencyTrackProject>>();
         belonging.forEach(project -> byName.computeIfAbsent(project.name(), name -> new ArrayList<>()).add(project));
 
         var candidates = new LinkedHashMap<String, DependencyTrackProject>();
-        for (var versions : byName.values()) {
-            if (versions.stream().anyMatch(DependencyTrackProject::active)) {
+        for (var allVersions : byName.values()) {
+            if (allVersions.stream().anyMatch(DependencyTrackProject::active)) {
                 // the upload archives the other versions of a project, so archived versions next to an active one are expected
                 continue;
             }
+            var versions = allVersions.stream().filter(eligible).toList();
             if (versions.size() == 1) {
                 candidates.put(versions.getFirst().uuid(), versions.getFirst());
             } else {

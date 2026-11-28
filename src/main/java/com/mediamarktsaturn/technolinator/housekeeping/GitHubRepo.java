@@ -15,6 +15,7 @@ import java.util.Objects;
  * @param htmlUrl      Web URL of the repository, which Technolinator references as website of the Dependency-Track projects it creates
  * @param gitUrl       Git transport URL of the repository, which Technolinator references as VCS of the Dependency-Track projects it creates
  * @param archived     Whether the repository is archived
+ * @param defaultBranch Name of the default branch as it was listed, null if it isn't known
  * @param listed       The repository as it was listed. It's bound to a client, whose token might be expired when the repository is looked at
  *                     late in a long run, use {@link #github()} for a valid one
  * @param installation Provides clients of the installation granting access to the repository
@@ -26,9 +27,15 @@ public record GitHubRepo(
     String htmlUrl,
     String gitUrl,
     boolean archived,
+    String defaultBranch,
     GHRepository listed,
     GitHubInstallationClient installation
 ) {
+
+    GitHubRepo(RepositoryReference reference, String name, String fullName, String htmlUrl, String gitUrl, boolean archived,
+               GHRepository listed, GitHubInstallationClient installation) {
+        this(reference, name, fullName, htmlUrl, gitUrl, archived, null, listed, installation);
+    }
 
     static GitHubRepo of(String host, String owner, GHRepository repository, GitHubInstallationClient installation) {
         var name = repository.getName();
@@ -41,6 +48,7 @@ public record GitHubRepo(
             htmlUrl,
             gitUrl,
             repository.isArchived(),
+            repository.getDefaultBranch(),
             repository,
             installation
         );

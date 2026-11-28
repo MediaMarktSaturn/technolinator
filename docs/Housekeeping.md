@@ -214,6 +214,8 @@ Every rule has its own switch and its own [limit](#limits); the action is enable
 | `APP_HOUSEKEEPING_ARCHIVE_ORPHANED_PROJECTS_MAX_PER_RUN` | `500`   | Strict upper limit of projects archived per run by this rule                                   |
 | `APP_HOUSEKEEPING_ARCHIVE_REMOVED_MODULES_ENABLED`       | `true`  | Rule switch, see [archive removed modules](#rule-archive-removed-modules)                      |
 | `APP_HOUSEKEEPING_ARCHIVE_REMOVED_MODULES_MAX_PER_RUN`   | `500`   | Strict upper limit of projects archived per run by this rule                                   |
+| `APP_HOUSEKEEPING_ARCHIVE_DELETED_BRANCHES_ENABLED`      | `true`  | Rule switch, see [archive deleted branches](#rule-archive-deleted-branches). Has no effect unless [branches are analyzed](Analysis.md#branches) |
+| `APP_HOUSEKEEPING_ARCHIVE_DELETED_BRANCHES_MAX_PER_RUN`  | `500`   | Strict upper limit of projects archived per run by this rule                                   |
 | `APP_HOUSEKEEPING_REACTIVATE_PROJECTS_ENABLED`           | `true`  | Rule switch, see [reactivate projects](#rule-reactivate-projects)                              |
 | `APP_HOUSEKEEPING_REACTIVATE_PROJECTS_MAX_PER_RUN`       | `500`   | Strict upper limit of projects reactivated per run by this rule                                |
 
@@ -254,6 +256,17 @@ Which projects are expected: the very same names the analysis gives the projects
 * Nothing happens if the configuration can't be read or parsed: the unit fails (without any change of the other rules either) and is retried with the next run. A repository with `enable: false` in its configuration is left alone.
 * An obsolete project with active descendants, that aren't obsolete themselves, is kept, as Dependency-Track rejects archiving it.
 * Costs two GitHub requests per repository having active child projects (or archived child projects to reactivate).
+
+### Rule `archive-deleted-branches`
+
+Archives the projects of an **active** repository, whose version is the name of a branch that doesn't exist anymore (`reason=branch_deleted`). These are the versions created by the [analysis of branches](Analysis.md#branches) (pushed branches matching `APP_BRANCHES_ANALYZE_PATTERN`, pull-requests with `APP_PULL_REQUESTS_UPLOAD_TO_DTRACK_ENABLED`). The rule is **only active while one of them is configured**.
+
+* Candidates are the active projects *definitely belonging* to the repository (same rules as for `update-project-metadata`), whose version isn't the default branch. The versions of the default branch are never archived.
+* GitHub is asked for every candidate version (one request each, `GET /repos/{owner}/{repo}/branches/{branch}`). Only an answer of *not found* counts as deleted. If it can't be told (e.g. a failing request), the version is left alone until the next run. Branch names that can't be put into a URL as they are (e.g. containing `#`) are looked up in the listing of all branches of the repository instead.
+* Versions that aren't named like any branch at all (e.g. of a renamed default branch, or created by other means) are archived as well, which is what the upload of the default branch did before branches got analyzed.
+* The project comes back with the next upload of the branch (e.g. a pull-request reopened from a restored branch).
+* A merged or closed pull-request whose branch is kept stays in Dependency-Track until the branch is deleted.
+* [`reactivate-projects`](#rule-reactivate-projects) reactivates only the version of the default branch while this rule is on, as the latest BOM import might be the one of a branch.
 
 ### Rule `reactivate-projects`
 
@@ -304,6 +317,7 @@ Safeguards and costs:
 Adds the Dependency-Track **risk score** and the **number of vulnerabilities per severity** to the commit status of the head of the default branch, e.g. `SBOM available, risk score 42, vulnerabilities: 1 critical, 2 high, 3 medium, 4 low`.
 After an analysis of the default branch, Technolinator does so on its own, as soon as Dependency-Track has the metrics, see [Commit status](Analysis.md#default-branch). That doesn't survive a restart of Technolinator, and doesn't see metrics changing later on (e.g. vulnerabilities published afterwards), which is what this action is for.
 It applies to units with an `ACTIVE` repository and projects, and runs last.
+Only the versions of the default branch count, if there are any: the versions of [other branches](Analysis.md#branches) don't tell about its head.
 
 | Environment variable                                       | Default | Description                                                                                    |
 |------------------------------------------------------------|---------|------------------------------------------------------------------------------------------------|

@@ -5,6 +5,7 @@ import com.mediamarktsaturn.technolinator.Command;
 import com.mediamarktsaturn.technolinator.Result;
 import com.mediamarktsaturn.technolinator.events.PullRequestEvent;
 import com.mediamarktsaturn.technolinator.events.PushEvent;
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.LocalRepository;
 import com.mediamarktsaturn.technolinator.git.RepositoryDetails;
 import com.mediamarktsaturn.technolinator.git.RepositoryService;
@@ -124,7 +125,7 @@ abstract class GitHubReportingTestSupport {
         failureReporter = new FailureReporter(new StatusIssueService(), new PrStatusCommentService(), new SecretRedactor(List.of(SECRET)),
             botIdentity, meters, mode, repos, logsOnForks, timeoutsBeforeReport, 1);
         handler = new AnalysisProcessHandler(repoService, cdxgen, dtrack, sbomqs, vulnerabilityReporting, failureReporter,
-            new ObjectMapper(), false, false, "https://dtrack.example.com", true, "", true, true, "high");
+            new ObjectMapper(), false, false, "https://dtrack.example.com", true, "", true, true, "high", BranchAnalysisConfig.DISABLED);
     }
 
     /**

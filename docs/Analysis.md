@@ -26,6 +26,26 @@ The parameter `repository` (`owner/repo`) is required exactly once. The response
 
 > **The endpoint is not protected.** Anyone who can reach it can make Technolinator analyze (i.e. build) any repository it has access to. Don't expose it beyond the trusted network, e.g. by not routing `/analyze` through the ingress.
 
+## Branches
+
+By default, only the **default branch** is uploaded to Dependency-Track, as the latest version of the project of the repository. Pull-requests get a vulnerability report, but are not uploaded.
+Two settings add other branches. Their SBOMs are uploaded to the **same projects** as further versions, named like the branch (`release/1.0`), without any parent project. For repositories with several modules, every module gets such a version.
+
+| Environment variable                         | Description                                                                                                                                                           |
+|----------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `APP_BRANCHES_ANALYZE_PATTERN`               | Regular expression matching the **whole** name of branches, that are analyzed and uploaded on **push**, e.g. `release/.*\|develop`. Empty: only the default branch    |
+| `APP_PULL_REQUESTS_UPLOAD_TO_DTRACK_ENABLED` | Uploads the SBOM of **pull-requests against the default branch**, as the version named like their head branch. Pull-requests of forks are never uploaded              |
+
+What happens for such versions:
+
+* They're not the *latest* version of the project, and their upload doesn't archive any other version: not the default branch's, and not other branches'. With one of the settings on, the upload of the default branch doesn't archive other versions either. Versions of deleted branches (and other outdated versions, e.g. the one of a renamed default branch) are archived by the [housekeeping](Housekeeping.md#rule-archive-deleted-branches) instead. **Enable the scheduled housekeeping** (`APP_HOUSEKEEPING_ENABLED`) along with the analysis of branches, otherwise these versions stay active, which Technolinator warns about on startup.
+* An archived version gets active again with the next upload of its branch.
+* **A commit is uploaded once**: if the version has the commit already (e.g. the branch was pushed and then a pull-request opened for it, or the other way round), the upload is skipped. An upload in progress for the same commit is awaited.
+* Pull-requests are analyzed (with the vulnerability report, commit status, review) by their own event as before, independent of the push. The push of a branch is analyzed and uploaded only, without the vulnerability report. Pull-requests of a pushed branch are therefore not commented on by the push.
+* The commit status of the pushed commit (*Supply Chain Security*) tells that the SBOM is available, or that its creation failed or timed out, like for the default branch (and *running* if `APP_USE_PENDING_COMMIT_STATUS` is set). The status of a pull-request analysis of the same commit, which tells about its vulnerabilities, overwrites it. The other way round, once the pull-request analysis has written its verdict about the vulnerabilities, the push doesn't overwrite it anymore, as it might be required for merging. The Dependency-Track risk score and vulnerabilities are only added to the status of the default branch, and the status issue is for the default branch only.
+* Tags and deleted branches are never analyzed. Branches of forks are not covered by pushes to the repository, and pull-requests of forks are never uploaded, not even if their head branch is named like the default branch.
+* Can't be combined with `APP_ALWAYS_USE_VERSION_OR_COMMIT_HASH`, Technolinator doesn't start then, as the versions have to be the names of the branches.
+
 ## Commit status
 
 Technolinator tells about its analyses by a [commit status](https://docs.github.com/en/rest/commits/statuses) named *Supply Chain Security*. GitHub knows the states `pending`, `success`, `failure` and `error`; Technolinator uses `error` for failed analyses of the default branch (as before), and `failure` for pull-requests.

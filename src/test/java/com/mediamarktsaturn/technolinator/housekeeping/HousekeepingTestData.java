@@ -36,6 +36,12 @@ final class HousekeepingTestData {
         );
     }
 
+    static GitHubRepo repo(String owner, String name, boolean archived, String defaultBranch) {
+        var repository = repo(owner, name, archived);
+        return new GitHubRepo(repository.reference(), repository.name(), repository.fullName(), repository.htmlUrl(), repository.gitUrl(),
+            archived, defaultBranch, null, null);
+    }
+
     static String webUrl(String owner, String name) {
         return "https://github.com/%s/%s".formatted(owner, name);
     }

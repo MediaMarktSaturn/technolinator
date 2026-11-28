@@ -3,6 +3,7 @@ package com.mediamarktsaturn.technolinator.events;
 import com.mediamarktsaturn.technolinator.Command;
 import com.mediamarktsaturn.technolinator.Commons;
 import com.mediamarktsaturn.technolinator.Result;
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.TechnolinatorConfig;
 import com.mediamarktsaturn.technolinator.report.FailureReporter;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackClientHttpException;
@@ -15,6 +16,7 @@ import io.quarkiverse.githubapp.event.Push;
 import io.quarkus.logging.Log;
 import io.smallrye.mutiny.TimeoutException;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.unchecked.Unchecked;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -40,6 +42,9 @@ public class OnPushDispatcher extends DispatcherBase {
     @Inject
     CommitStatusMetricsUpdater metricsUpdater;
 
+    @Inject
+    BranchAnalysisConfig branches = BranchAnalysisConfig.DISABLED;
+
     /**
      * Called by the quarkus-github-ap extension on any push event of repositories having the app installed.
      * Repo-specific configuration is shipped optionally if available at `.github/technolinator.yml`
@@ -47,6 +52,11 @@ public class OnPushDispatcher extends DispatcherBase {
     @SuppressWarnings("unused")
     // called by the quarkus-github-app extension
     void onPush(@Push GHEventPayload.Push pushPayload, @ConfigFile(CONFIG_FILE) Optional<TechnolinatorConfig> config) {
+        if (pushPayload.isDeleted()) {
+            // nothing left to analyze, the Dependency-Track projects of deleted branches are archived by the housekeeping
+            Log.debugf("Ref %s of repository %s was deleted, ignoring.", pushPayload.getRef(), pushPayload.getRepository().getFullName());
+            return;
+        }
         var traceId = createTraceId();
         var event = new PushEvent(pushPayload, config);
         final var commitSha = getEventCommit(pushPayload);
@@ -68,7 +78,8 @@ public class OnPushDispatcher extends DispatcherBase {
     }
 
     /**
-     * Tells whether the pushed ref is to be analyzed, which is only the case for the default branch of enabled repositories.
+     * Tells whether the pushed ref is to be analyzed, which is only the case for the default branch of enabled repositories,
+     * and for the branches matching {@code app.branches.analyze.pattern}.
      * Requires the {@link Command.Metadata} of the push to be written to the MDC.
      */
     MetricStatusRepo eligibility(PushEvent event) {
@@ -79,7 +90,7 @@ public class OnPushDispatcher extends DispatcherBase {
         } else if (!event.config().map(TechnolinatorConfig::enable).orElse(true)) {
             Log.infof("Disabled for repo %s by repo config", repoUrl);
             return MetricStatusRepo.DISABLED_BY_REPO;
-        } else if (!isBranchEligibleForAnalysis(event)) {
+        } else if (!isBranchEligibleForAnalysis(event) && !isNonDefaultBranchEligibleForAnalysis(event)) {
             Log.infof("Ref %s of repository %s not eligible for analysis, ignoring.", event.ref(), repoUrl);
             return MetricStatusRepo.NON_DEFAULT_BRANCH;
         } else {
@@ -98,6 +109,8 @@ public class OnPushDispatcher extends DispatcherBase {
         final var repoUrl = event.repoUrl();
         final var pushRef = event.ref();
         final var commitSha = metadata.commitSha();
+        // the status issue tells about the default branch only, other branches are only analyzed and uploaded
+        final var defaultBranch = event.isDefaultBranch();
 
         return Uni.createFrom().deferred(() -> {
             metadata.writeToMDC();
@@ -105,11 +118,12 @@ public class OnPushDispatcher extends DispatcherBase {
             metricsPublisher.reportAnalysisStart(repoName, "push");
 
             if (usePendingCommitStatus) {
-                commitSha.ifPresent(commit ->
-                    createGHCommitStatus(commit, repo, GHCommitState.PENDING, null, "SBOM creation running", metadata)
-                        // Uni events handled upstream, just need to run pipeline
-                        .subscribe().withSubscriber(Commons.NOOP_SUBSCRIBER)
-                );
+                statusCommit(repo, commitSha, defaultBranch, metadata)
+                    .chain(statusCommit -> statusCommit
+                        .map(commit -> createGHCommitStatus(commit, repo, GHCommitState.PENDING, null, "SBOM creation running", metadata).replaceWithVoid())
+                        .orElseGet(() -> Uni.createFrom().voidItem()))
+                    // Uni events handled upstream, just need to run pipeline
+                    .subscribe().withSubscriber(Commons.NOOP_SUBSCRIBER);
             }
 
             final var analysisStartedAt = Instant.now();
@@ -117,12 +131,16 @@ public class OnPushDispatcher extends DispatcherBase {
             DoubleSupplier duration = () -> System.currentTimeMillis() - analysisStart;
             return Uni.createFrom().deferred(() -> handler.onPush(event, metadata))
                 .ifNoItem().after(analysisTimeout).fail()
-                .chain(result -> reportAnalysisResult(result, repo, commitSha, metadata))
-                .onFailure(TimeoutException.class).call(timeout -> reportTimeout(repo, metadata, analysisStartedAt, event.config()))
+                .chain(result -> statusCommit(repo, commitSha, defaultBranch, metadata)
+                    .chain(statusCommit -> reportAnalysisResult(result, repo, statusCommit, metadata, defaultBranch)))
+                .onFailure(TimeoutException.class).call(timeout -> defaultBranch
+                    ? reportTimeout(repo, metadata, analysisStartedAt, event.config())
+                    : Uni.createFrom().voidItem())
                 .onFailure().recoverWithUni(failure -> {
                     metadata.writeToMDC();
                     Log.errorf(failure, "Failed to handle ref %s of repository %s", pushRef, repoUrl);
-                    return reportFailure(repo, commitSha, failure, metadata);
+                    return statusCommit(repo, commitSha, defaultBranch, metadata)
+                        .chain(statusCommit -> reportFailure(repo, statusCommit, failure, metadata));
                 }).onTermination().invoke(() -> metricsPublisher.reportAnalysisCompletion(repoName, "push"))
                 .onItem().invoke(pushResult -> {
                     metadata.writeToMDC();
@@ -161,10 +179,59 @@ public class OnPushDispatcher extends DispatcherBase {
         return commitSha
             .map(commit -> createGHCommitStatus(commit, repo, GHCommitState.FAILURE, null, "SBOM analysis " + reason, metadata)
                 .map(commitStatus -> new PushResult(commitStatus, MetricStatusAnalysis.ERROR)))
-            .orElseGet(() -> Uni.createFrom().item(new PushResult(null, MetricStatusAnalysis.NONE)));
+            .orElseGet(() -> Uni.createFrom().item(new PushResult(null, MetricStatusAnalysis.ERROR)));
+    }
+
+    /**
+     * The commit to write the status of a push analysis to. The pushed commit of a branch other than the default one might be the head of a
+     * pull-request, whose analysis tells about its vulnerabilities by the very same commit status. That one isn't hidden by the push, as it might
+     * be required to merge, so the push writes no status if the latest one is such a verdict. Without knowing the latest status, it's written.
+     */
+    Uni<Optional<String>> statusCommit(GHRepository repo, Optional<String> commitSha, boolean defaultBranch, Command.Metadata metadata) {
+        if (defaultBranch || commitSha.isEmpty() || !Boolean.TRUE.equals(enabledCommitStatusWrite)) {
+            return Uni.createFrom().item(commitSha);
+        }
+        var commit = commitSha.get();
+        return Uni.createFrom().item(Unchecked.supplier(() -> latestStatusDescription(repo, commit)))
+            .map(latest -> {
+                if (latest.filter(VulnerabilityCommitStatus::isVerdict).isPresent()) {
+                    metadata.writeToMDC();
+                    Log.infof("Not setting the commit status of repo %s commit %s, it tells about the vulnerabilities of a pull-request already: %s",
+                        repo.getFullName(), commit, latest.get());
+                    return Optional.<String>empty();
+                }
+                return commitSha;
+            })
+            .onFailure().recoverWithItem(failure -> {
+                metadata.writeToMDC();
+                Log.warnf(failure, "Could not read the commit status of repo %s commit %s", repo.getFullName(), commit);
+                return commitSha;
+            });
+    }
+
+    /**
+     * Blocking.
+     *
+     * @return the description of the latest status written by Technolinator for the commit, empty if there is none
+     */
+    private static Optional<String> latestStatusDescription(GHRepository repo, String commitSha) {
+        for (var status : repo.listCommitStatuses(commitSha)) {
+            if (CommitStatuses.CONTEXT.equals(status.getContext())) {
+                return Optional.ofNullable(status.getDescription());
+            }
+        }
+        return Optional.empty();
     }
 
     Uni<PushResult> reportAnalysisResult(Result<Project> uploadResult, GHRepository repo, Optional<String> commitSha, Command.Metadata metadata) {
+        return reportAnalysisResult(uploadResult, repo, commitSha, metadata, true);
+    }
+
+    /**
+     * @param trackMetrics whether the Dependency-Track metrics are added to the commit status later on, which is for the default branch only,
+     *                     as they tell about the latest version of the projects
+     */
+    Uni<PushResult> reportAnalysisResult(Result<Project> uploadResult, GHRepository repo, Optional<String> commitSha, Command.Metadata metadata, boolean trackMetrics) {
         final GHCommitState state;
         final MetricStatusAnalysis metricStatus;
         final String url;
@@ -201,7 +268,11 @@ public class OnPushDispatcher extends DispatcherBase {
         // without a commit there's nothing to attach the status to, but the outcome is still worth a metric
         return commitSha
             .map(commit -> createGHCommitStatus(commit, repo, state, url, desc, metadata)
-                .invoke(() -> trackDependencyTrackMetrics(repo, commit, state, url, desc))
+                .invoke(() -> {
+                    if (trackMetrics) {
+                        trackDependencyTrackMetrics(repo, commit, state, url, desc);
+                    }
+                })
                 .map(commitStatus -> new PushResult(commitStatus, metricStatus)))
             .orElseGet(() -> Uni.createFrom().item(new PushResult(null, metricStatus)));
     }
@@ -235,6 +306,13 @@ public class OnPushDispatcher extends DispatcherBase {
 
     static boolean isBranchEligibleForAnalysis(PushEvent event) {
         return event.ref().equals(PushEvent.BRANCH_REF_PREFIX + event.defaultBranch());
+    }
+
+    /**
+     * @return whether the pushed ref is a branch other than the default one that is configured to be analyzed
+     */
+    boolean isNonDefaultBranchEligibleForAnalysis(PushEvent event) {
+        return event.ref().startsWith(PushEvent.BRANCH_REF_PREFIX) && branches.uploads(event);
     }
 
     static String getDescriptionFromFailure(Result.Failure<Project> failure) {
