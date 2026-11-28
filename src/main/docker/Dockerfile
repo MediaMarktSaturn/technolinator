@@ -57,8 +57,10 @@ RUN \
     ln -fs /usr/share/zoneinfo/UTC /etc/localtime && \
     microdnf install --nodocs -y which tar xz openssl ca-certificates zip unzip findutils fontconfig glibc-langpack-en git python3 pip php php-cli php-zip php-json libatomic && \
     microdnf install --nodocs -y ruby ruby-devel rubygem-bundler gcc gcc-c++ make redhat-rpm-config && \
-    curl -s https://raw.githubusercontent.com/composer/getcomposer.org/main/web/installer | php -- --filename=composer --install-dir=/usr/bin --quiet && \
     microdnf clean all -y
+
+# composer, taken from its official image instead of downloading the installer and the phar at build time
+COPY --from=composer/composer:2-bin --chown=root:root --chmod=0755 /composer /usr/bin/composer
 
 ENV NODE_HOME="$APP_DIR/node$NODE_VERSION"
 
