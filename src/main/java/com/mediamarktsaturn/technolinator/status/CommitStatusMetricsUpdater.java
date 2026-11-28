@@ -170,10 +170,24 @@ public class CommitStatusMetricsUpdater {
         var name = repository.getName();
         var vcsUrl = repository.getGitTransportUrl();
         var websiteUrl = repository.getHtmlUrl().toString();
+        var defaultBranch = repository.getDefaultBranch();
         return dtrackClient.searchProjects(name)
             .map(candidates -> RepositoryProjectMatcher.select(candidates, name, vcsUrl, websiteUrl).stream()
                 .filter(DependencyTrackProject::active)
-                .toList());
+                .toList())
+            .map(projects -> ofDefaultBranch(projects, defaultBranch));
+    }
+
+    /**
+     * The status tells about the default branch, so the versions of other branches (see the analysis of branches) don't count.
+     * If there are none of the default branch (or it isn't known), all projects count.
+     */
+    private static List<DependencyTrackProject> ofDefaultBranch(List<DependencyTrackProject> projects, String defaultBranch) {
+        if (defaultBranch == null) {
+            return projects;
+        }
+        var ofDefaultBranch = projects.stream().filter(project -> defaultBranch.equals(project.version())).toList();
+        return ofDefaultBranch.isEmpty() ? projects : ofDefaultBranch;
     }
 
     private void update(GHRepository repository, Target target, ProjectMetrics metrics) throws java.io.IOException {

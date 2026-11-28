@@ -1,5 +1,6 @@
 package com.mediamarktsaturn.technolinator.housekeeping;
 
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.housekeeping.ProjectStatePlanner.Change;
 import com.mediamarktsaturn.technolinator.housekeeping.ProjectStatePlanner.ConfiguredModules;
 import com.mediamarktsaturn.technolinator.housekeeping.ProjectStatePlanner.Reason;
@@ -19,6 +20,7 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.kohsuke.github.GHCommitState;
 import org.kohsuke.github.GHCommitStatus;
+import org.kohsuke.github.GHFileNotFoundException;
 import org.kohsuke.github.GHRepository;
 
 import java.io.IOException;
@@ -26,13 +28,16 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * The one and only place where housekeeping happens. It's invoked once for every {@link HousekeepingUnit}, which holds a GitHub repository
@@ -46,7 +51,7 @@ import java.util.function.Predicate;
  *     <li>{@value #FOLLOW_RENAMED_REPOSITORIES}: renames the Dependency-Track projects of a repository that got renamed (and updates their references),
  *     for the cases where the rename event wasn't handled</li>
  *     <li>{@value #SYNC_PROJECT_STATES}: archives and reactivates Dependency-Track projects, so their state matches their repository, by the rules
- *     {@code archive-orphaned-projects}, {@code archive-removed-modules} and {@code reactivate-projects}, see {@link ProjectStatePlanner}</li>
+ *     {@code archive-orphaned-projects}, {@code archive-removed-modules}, {@code archive-deleted-branches} and {@code reactivate-projects}, see {@link ProjectStatePlanner}</li>
  *     <li>{@value #UPDATE_PROJECT_METADATA}: backfills the external references and tags of the projects definitely belonging to an active repository,
  *     the way the BOM upload sets them</li>
  *     <li>{@value #UPDATE_COMMIT_STATUS}: adds the risk score and vulnerabilities Dependency-Track calculated to the commit status of the head of the
@@ -84,6 +89,7 @@ public class HousekeepingWorker {
      * @param reactivateProjects        Rule of {@value #SYNC_PROJECT_STATES}: reactivate archived projects of an active repository
      * @param updateProjectMetadata     The action {@value #UPDATE_PROJECT_METADATA}, limiting the projects looked at
      * @param updateCommitStatus        The action {@value #UPDATE_COMMIT_STATUS}, limiting the commit statuses updated
+     * @param archiveDeletedBranches    Rule of {@value #SYNC_PROJECT_STATES}: archive the versions of projects named like branches that don't exist anymore
      */
     public record Settings(
         Duration actionTimeout,
@@ -92,8 +98,22 @@ public class HousekeepingWorker {
         Feature archiveRemovedModules,
         Feature reactivateProjects,
         Feature updateProjectMetadata,
-        Feature updateCommitStatus
+        Feature updateCommitStatus,
+        Feature archiveDeletedBranches
     ) {
+
+        public Settings(
+            Duration actionTimeout,
+            Feature followRenamedRepositories,
+            Feature archiveOrphanedProjects,
+            Feature archiveRemovedModules,
+            Feature reactivateProjects,
+            Feature updateProjectMetadata,
+            Feature updateCommitStatus
+        ) {
+            this(actionTimeout, followRenamedRepositories, archiveOrphanedProjects, archiveRemovedModules, reactivateProjects,
+                updateProjectMetadata, updateCommitStatus, Feature.off());
+        }
 
         public Settings(
             Duration actionTimeout,
@@ -104,7 +124,7 @@ public class HousekeepingWorker {
             Feature updateProjectMetadata
         ) {
             this(actionTimeout, followRenamedRepositories, archiveOrphanedProjects, archiveRemovedModules, reactivateProjects,
-                updateProjectMetadata, Feature.off());
+                updateProjectMetadata, Feature.off(), Feature.off());
         }
     }
 
@@ -138,7 +158,10 @@ public class HousekeepingWorker {
         @ConfigProperty(name = "app.housekeeping.update-project-metadata.max-per-run") int maxMetadataUpdatesPerRun,
         @ConfigProperty(name = "app.housekeeping.update-commit-status.enabled") boolean updateCommitStatus,
         @ConfigProperty(name = "app.housekeeping.update-commit-status.max-per-run") int maxCommitStatusUpdatesPerRun,
-        @ConfigProperty(name = "app.commit_status_write.enabled") boolean commitStatusWriteEnabled
+        @ConfigProperty(name = "app.commit_status_write.enabled") boolean commitStatusWriteEnabled,
+        @ConfigProperty(name = "app.housekeeping.archive-deleted-branches.enabled") boolean archiveDeletedBranches,
+        @ConfigProperty(name = "app.housekeeping.archive-deleted-branches.max-per-run") int maxDeletedBranchesPerRun,
+        BranchAnalysisConfig branchAnalysis
     ) {
         this(dtrackClient, repositoryTopics, repositoryConfig, meterRegistry, new Settings(
             actionTimeout,
@@ -147,7 +170,9 @@ public class HousekeepingWorker {
             new Feature(archiveRemovedModules, maxRemovedModulesPerRun),
             new Feature(reactivateProjects, maxReactivatedPerRun),
             new Feature(updateProjectMetadata, maxMetadataUpdatesPerRun),
-            new Feature(updateCommitStatus && commitStatusWriteEnabled, maxCommitStatusUpdatesPerRun)
+            new Feature(updateCommitStatus && commitStatusWriteEnabled, maxCommitStatusUpdatesPerRun),
+            // there are no versions of other branches than the default one without analyzing them
+            new Feature(archiveDeletedBranches && branchAnalysis.enabled(), maxDeletedBranchesPerRun)
         ));
     }
 
@@ -166,7 +191,8 @@ public class HousekeepingWorker {
         this.stateRules = new ProjectStatePlanner.Rules(
             settings.archiveOrphanedProjects().enabled(),
             settings.archiveRemovedModules().enabled(),
-            settings.reactivateProjects().enabled()
+            settings.reactivateProjects().enabled(),
+            settings.archiveDeletedBranches().enabled()
         );
         this.stateChanger = new ProjectStateChanger(dtrackClient);
         this.actions = List.of(
@@ -210,10 +236,10 @@ public class HousekeepingWorker {
                 dry ? "Would have renamed" : "Renamed", state.renamed.get(), state.changed(Reason.SUPERSEDED), deferred(state.renameBudget));
         }
         if (stateRules.any()) {
-            Log.infof("%s %d projects of archived repositories, %d of deleted repositories and %d of removed modules, %s %d projects of active repositories%s%s%s",
+            Log.infof("%s %d projects of archived repositories, %d of deleted repositories, %d of removed modules and %d of deleted branches, %s %d projects of active repositories%s%s%s%s",
                 dry ? "Would have archived" : "Archived", state.changed(Reason.REPOSITORY_ARCHIVED), state.changed(Reason.REPOSITORY_GONE),
-                state.changed(Reason.MODULE_REMOVED), dry ? "would have reactivated" : "reactivated", state.changed(Reason.REPOSITORY_ACTIVE),
-                deferred(state.orphanedBudget), deferred(state.removedModulesBudget), deferred(state.reactivationBudget));
+                state.changed(Reason.MODULE_REMOVED), state.changed(Reason.BRANCH_DELETED), dry ? "would have reactivated" : "reactivated", state.changed(Reason.REPOSITORY_ACTIVE),
+                deferred(state.orphanedBudget), deferred(state.removedModulesBudget), deferred(state.deletedBranchesBudget), deferred(state.reactivationBudget));
         }
         if (settings.updateProjectMetadata().enabled()) {
             Log.infof("%s %d projects lacking references or tags of their repository%s",
@@ -413,6 +439,10 @@ public class HousekeepingWorker {
     private Uni<Void> syncProjectStates(HousekeepingUnit unit) {
         var state = state(unit.run());
         Optional<ConfiguredModules> modules = Optional.empty();
+        Set<String> missingBranches = Set.of();
+        if (ProjectStatePlanner.needsBranches(unit, stateRules)) {
+            missingBranches = missingBranches(unit);
+        }
         if (ProjectStatePlanner.needsConfiguration(unit, stateRules)) {
             var repository = unit.repository().orElseThrow();
             try {
@@ -425,7 +455,7 @@ public class HousekeepingWorker {
             }
         }
 
-        var planned = ProjectStatePlanner.plan(unit, stateRules, modules);
+        var planned = ProjectStatePlanner.plan(unit, stateRules, modules, missingBranches);
         var reservation = reserve(unit, planned, state);
         if (reservation.changes().isEmpty()) {
             return Uni.createFrom().voidItem();
@@ -439,6 +469,54 @@ public class HousekeepingWorker {
                     ? Uni.createFrom().voidItem()
                     : Uni.createFrom().failure(new ProjectsFailedException("Could not change the state of %d of %d projects".formatted(outcome.failed(), reservation.changes().size())));
             });
+    }
+
+    /**
+     * Branch names that can be put into the URL of a request as they are. Others (e.g. containing {@code #}, {@code ?} or {@code %}) would end up
+     * in a request for another branch, which might not exist, so they are looked up in the listing of all branches instead.
+     */
+    private static final Pattern URL_SAFE_BRANCH = Pattern.compile("[A-Za-z0-9._/@+=,:;!~-]+");
+
+    /**
+     * Asks GitHub for the branches named by the versions of the unit's projects, see {@link ProjectStatePlanner#branchVersions}.
+     * Blocking. Only a branch GitHub tells doesn't exist is gone, if it can't be told (e.g. because of a failing request), it is left alone.
+     */
+    private static Set<String> missingBranches(HousekeepingUnit unit) {
+        var repository = unit.repository().orElseThrow();
+        var missing = new LinkedHashSet<String>();
+        GHRepository github;
+        try {
+            github = repository.github().getRepository(repository.fullName());
+        } catch (IOException | RuntimeException e) {
+            unit.writeToMDC();
+            Log.warnf(e, "Could not look up repository %s, leaving the versions of its branches alone", repository.fullName());
+            return Set.of();
+        }
+        var unsafe = new ArrayList<String>();
+        for (var branch : ProjectStatePlanner.branchVersions(unit)) {
+            if (!URL_SAFE_BRANCH.matcher(branch).matches()) {
+                unsafe.add(branch);
+                continue;
+            }
+            try {
+                github.getBranch(branch);
+            } catch (GHFileNotFoundException e) {
+                missing.add(branch);
+            } catch (IOException | RuntimeException e) {
+                unit.writeToMDC();
+                Log.warnf(e, "Could not look up branch %s of repository %s, leaving its version alone", branch, repository.fullName());
+            }
+        }
+        if (!unsafe.isEmpty()) {
+            try {
+                var existing = github.getBranches().keySet();
+                unsafe.stream().filter(branch -> !existing.contains(branch)).forEach(missing::add);
+            } catch (IOException | RuntimeException e) {
+                unit.writeToMDC();
+                Log.warnf(e, "Could not list the branches of repository %s, leaving the versions %s alone", repository.fullName(), unsafe);
+            }
+        }
+        return missing;
     }
 
     /**
@@ -579,9 +657,9 @@ public class HousekeepingWorker {
     private Uni<Void> updateCommitStatus(HousekeepingUnit unit) {
         var state = state(unit.run());
         var repository = unit.repository().orElseThrow();
-        var projects = RepositoryProjectMatcher.select(unit.projects(), repository.name(), repository.gitUrl(), repository.htmlUrl()).stream()
+        var projects = ofDefaultBranch(RepositoryProjectMatcher.select(unit.projects(), repository.name(), repository.gitUrl(), repository.htmlUrl()).stream()
             .filter(DependencyTrackProject::active)
-            .toList();
+            .toList(), repository.defaultBranch());
         if (projects.isEmpty()) {
             return Uni.createFrom().voidItem();
         }
@@ -594,6 +672,18 @@ public class HousekeepingWorker {
                 }
             }))
             .replaceWithVoid();
+    }
+
+    /**
+     * The status of the commit tells about the default branch, so the versions of other branches don't count. If there are none of the default branch
+     * (or it isn't known), all projects count.
+     */
+    private static List<DependencyTrackProject> ofDefaultBranch(List<DependencyTrackProject> projects, String defaultBranch) {
+        if (defaultBranch == null) {
+            return projects;
+        }
+        var ofDefaultBranch = projects.stream().filter(project -> defaultBranch.equals(project.version())).toList();
+        return ofDefaultBranch.isEmpty() ? projects : ofDefaultBranch;
     }
 
     private void updateCommitStatusOfHead(HousekeepingUnit unit, GitHubRepo repository, ProjectMetrics metrics, RunState state) throws IOException {
@@ -655,6 +745,7 @@ public class HousekeepingWorker {
         final RunBudget renameBudget;
         final RunBudget orphanedBudget;
         final RunBudget removedModulesBudget;
+        final RunBudget deletedBranchesBudget;
         final RunBudget reactivationBudget;
         final RunBudget metadataBudget;
         final RunBudget commitStatusBudget;
@@ -668,6 +759,7 @@ public class HousekeepingWorker {
             renameBudget = new RunBudget("renamed projects", settings.followRenamedRepositories().maxPerRun());
             orphanedBudget = new RunBudget("archived projects of archived or deleted repositories", settings.archiveOrphanedProjects().maxPerRun());
             removedModulesBudget = new RunBudget("archived projects of removed modules", settings.archiveRemovedModules().maxPerRun());
+            deletedBranchesBudget = new RunBudget("archived projects of deleted branches", settings.archiveDeletedBranches().maxPerRun());
             reactivationBudget = new RunBudget("reactivated projects", settings.reactivateProjects().maxPerRun());
             metadataBudget = new RunBudget("projects with updated references and tags", settings.updateProjectMetadata().maxPerRun());
             commitStatusBudget = new RunBudget("updated commit statuses", settings.updateCommitStatus().maxPerRun());
@@ -680,6 +772,7 @@ public class HousekeepingWorker {
             return switch (reason) {
                 case REPOSITORY_ARCHIVED, REPOSITORY_GONE -> orphanedBudget;
                 case MODULE_REMOVED -> removedModulesBudget;
+                case BRANCH_DELETED -> deletedBranchesBudget;
                 case REPOSITORY_ACTIVE -> reactivationBudget;
                 // part of the renaming, which has its own budget
                 case SUPERSEDED -> throw new IllegalArgumentException("Superseded projects are archived by renaming");

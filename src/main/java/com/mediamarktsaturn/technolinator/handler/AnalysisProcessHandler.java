@@ -7,6 +7,7 @@ import com.mediamarktsaturn.technolinator.events.Event;
 import com.mediamarktsaturn.technolinator.events.PullRequestEvent;
 import com.mediamarktsaturn.technolinator.events.PushEvent;
 import com.mediamarktsaturn.technolinator.events.ReleaseEvent;
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.LocalRepository;
 import com.mediamarktsaturn.technolinator.git.RepositoryDetails;
 import com.mediamarktsaturn.technolinator.git.RepositoryService;
@@ -67,6 +68,7 @@ public class AnalysisProcessHandler {
      */
     private final boolean vulnerabilityCheckEnabled;
     private final Pattern backstageCatalogPattern;
+    private final BranchAnalysisConfig branchAnalysis;
 
     private final ObjectMapper yamlMapper;
 
@@ -94,7 +96,9 @@ public class AnalysisProcessHandler {
         @ConfigProperty(name = "app.pull_requests.request_changes.enabled")
         boolean requestChangesEnabled,
         @ConfigProperty(name = "app.commit_status.vulnerability_threshold")
-        String vulnerabilityThreshold) {
+        String vulnerabilityThreshold,
+        BranchAnalysisConfig branchAnalysis) {
+        this.branchAnalysis = branchAnalysis;
         this.repoService = repoService;
         this.cdxgenClient = cdxgenClient;
         this.dtrackClient = dtrackClient;
@@ -320,8 +324,13 @@ public class AnalysisProcessHandler {
     }
 
     Uni<Result<Project>> handleDependencyTrack(Event event, RepositoryDetails repoDetails, List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, Command.Metadata metadata) {
-        if (event.isDefaultBranch()) {
-            return Uni.createFrom().deferred(() -> scoreAndUploadSbomIfApplicable(repoDetails, sbomResults, metadata));
+        if (event.fromFork()) {
+            // neither the code nor the branch names of forks are trusted, e.g. a fork's 'main' isn't the default branch of the repository
+            return Uni.createFrom().item(Result.success(Project.none()));
+        } else if (event.isDefaultBranch()) {
+            return Uni.createFrom().deferred(() -> scoreAndUploadSbomIfApplicable(repoDetails, sbomResults, metadata, false));
+        } else if (branchAnalysis.uploads(event)) {
+            return Uni.createFrom().deferred(() -> scoreAndUploadSbomIfApplicable(repoDetails, sbomResults, metadata, true));
         } else {
             return Uni.createFrom().item(Result.success(Project.none()));
         }
@@ -334,6 +343,10 @@ public class AnalysisProcessHandler {
             if (Log.isDebugEnabled()) {
                 Log.debug("PR analysis is disabled");
             }
+            return Uni.createFrom().voidItem();
+        }
+        // the pull-requests of a branch analyzed on push are reported by their own event, so the vulnerabilities are looked at once, and for them only
+        if (event instanceof PushEvent && !event.isDefaultBranch()) {
             return Uni.createFrom().voidItem();
         }
         // reporting on pull-requests is a best-effort extra, it must never fail the analysis itself
@@ -430,11 +443,15 @@ public class AnalysisProcessHandler {
         return Result.success(VulnerabilityReporting.combine(reports, event.getRepoName()));
     }
 
+    /**
+     * @param branchVersion whether the SBOMs are the ones of a branch other than the default one, which are uploaded as versions of the projects of the default branch,
+     *                      without being grouped by a parent project
+     */
     @SuppressWarnings("unchecked")
-    Uni<Result<Project>> scoreAndUploadSbomIfApplicable(RepositoryDetails repoDetails, List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, Command.Metadata metadata) {
+    Uni<Result<Project>> scoreAndUploadSbomIfApplicable(RepositoryDetails repoDetails, List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, Command.Metadata metadata, boolean branchVersion) {
         metadata.writeToMDC();
         Uni<Project> parent;
-        if (sbomResults.size() > 1) {
+        if (sbomResults.size() > 1 && !branchVersion) {
             // that's a multi-module project. let's create a parent project to group them
             parent = dtrackClient.createOrUpdateParentProject(repoDetails, metadata.commitSha()).map(result -> {
                 if (result instanceof Result.Success<Project> s && s.result() instanceof Project.Available a) {
@@ -454,7 +471,7 @@ public class AnalysisProcessHandler {
                                     Log.infof("Got yield for repo %s, ref %s", repoDetails.websiteUrl(), repoDetails.version());
                                     logValidationIssues(repoDetails, y.validationIssues());
                                     // upload sbom even with validationIssues as validation is very strict and most of the issues are tolerated by dependency-track
-                                    yield doScoreAndUploadSbom(repoDetails, y.sbom(), y.sbomFile(), y.projectName(), parentProject, metadata.commitSha());
+                                    yield doScoreAndUploadSbom(repoDetails, y.sbom(), y.sbomFile(), y.projectName(), parentProject, metadata.commitSha(), branchVersion);
                                 }
                                 case CdxgenClient.SBOMGenerationResult.None n -> {
                                     Log.infof("Nothing to analyse in repo %s, ref %s", repoDetails.websiteUrl(), repoDetails.version());
@@ -484,17 +501,18 @@ public class AnalysisProcessHandler {
                 }));
     }
 
-    Uni<Result<Project>> doScoreAndUploadSbom(RepositoryDetails repoDetails, Bom sbom, Path sbomFile, String projectName, Project parentProject, Optional<String> commitSha) {
+    Uni<Result<Project>> doScoreAndUploadSbom(RepositoryDetails repoDetails, Bom sbom, Path sbomFile, String projectName, Project parentProject, Optional<String> commitSha, boolean branchVersion) {
         return sbomqsClient.calculateQualityScore(sbomFile)
             .map(result -> switch (result) {
                 case Result.Success<SbomqsClient.QualityScore> s -> Optional.of(s.result());
                 case Result.Failure<SbomqsClient.QualityScore> f -> Optional.<SbomqsClient.QualityScore>empty();
             }).onFailure().recoverWithItem(Optional::empty)
-            .chain(score ->
-                dtrackClient.uploadSBOM(
-                    addQualityScore(repoDetails, score),
-                    sbom, projectName, parentProject, commitSha
-                ));
+            .chain(score -> {
+                var details = addQualityScore(repoDetails, score);
+                return branchVersion
+                    ? dtrackClient.uploadBranchSBOM(details, sbom, projectName, commitSha)
+                    : dtrackClient.uploadSBOM(details, sbom, projectName, parentProject, commitSha);
+            });
     }
 
 

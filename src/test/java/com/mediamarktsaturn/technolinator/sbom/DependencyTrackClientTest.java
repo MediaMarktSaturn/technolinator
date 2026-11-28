@@ -293,6 +293,121 @@ class DependencyTrackClientTest {
     }
 
     @Test
+    void testBranchUploadIsNotLatestAndKeepsOtherVersions() {
+        // Given
+        var name = "branch-project";
+        var version = "release/1.0";
+
+        wiremock.register(
+            get(urlPathEqualTo("/api/v1/project/lookup"))
+                .withQueryParam("name", equalTo(name))
+                .willReturn(aResponse().withStatus(404))
+        );
+        wiremock.register(
+            post(urlEqualTo("/api/v1/bom"))
+                .withMultipartRequestBody(aMultipart("projectName").withBody(equalTo(name)))
+                .withMultipartRequestBody(aMultipart("projectVersion").withBody(equalTo(version)))
+                .withMultipartRequestBody(aMultipart("isLatest").withBody(equalTo("false")))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                    .withBody(JsonObject.of("token", "branch-token", "projectUuid", "branch-uuid").encode()))
+        );
+        wiremock.register(
+            get(urlEqualTo("/api/v1/event/token/branch-token"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody("{\"processing\":false}"))
+        );
+        wiremock.register(
+            patch(urlEqualTo("/api/v1/project/branch-uuid"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody("{}"))
+        );
+
+        var projectDetails = new RepositoryDetails(name, version, "branch", "https://github.com/x/branch", "git://github.com/x/branch.git", List.of());
+
+        // When
+        var result = await(cut.uploadBranchSBOM(projectDetails, new Bom(), name, Optional.of("1234567891011")));
+
+        // Then
+        assertThat(result).isInstanceOfSatisfying(Result.Success.class, success ->
+            assertThat(success.result()).isInstanceOfSatisfying(Project.Available.class, p -> assertThat(p.url()).endsWith("/projects/branch-uuid")));
+        // other versions are not touched
+        assertThat(wiremock.find(getRequestedFor(urlPathEqualTo("/api/v1/project/concise")))).isEmpty();
+        var patches = wiremock.find(patchRequestedFor(urlEqualTo("/api/v1/project/branch-uuid")));
+        assertThat(patches).hasSize(1);
+        var json = new JsonObject(patches.get(0).getBodyAsString());
+        // an archived version of the branch gets active again
+        assertThat(json.getBoolean("active")).isTrue();
+        assertThat(json.getString("description")).startsWith("#1234567# ");
+        assertThat(json.containsKey("parent")).isFalse();
+    }
+
+    @Test
+    void testBranchUploadIsSkippedForCommitUploadedAlready() {
+        // Given
+        var name = "uploaded-branch-project";
+        var version = "feature/done";
+
+        wiremock.register(
+            get(urlPathEqualTo("/api/v1/project/lookup"))
+                .withQueryParam("name", equalTo(name))
+                .withQueryParam("version", equalTo(version))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                    .withBody(JsonObject.of("name", name, "version", version, "uuid", "done-uuid", "active", true,
+                        "description", "#1234567# the project").encode()))
+        );
+
+        var projectDetails = new RepositoryDetails(name, version, "done", "https://github.com/x/done", "git://github.com/x/done.git", List.of());
+
+        // When
+        var result = await(cut.uploadBranchSBOM(projectDetails, new Bom(), name, Optional.of("1234567891011")));
+
+        // Then
+        assertThat(result).isInstanceOfSatisfying(Result.Success.class, success ->
+            assertThat(success.result()).isInstanceOfSatisfying(Project.Available.class, p -> assertThat(p.url()).endsWith("/projects/done-uuid")));
+        assertThat(wiremock.find(postRequestedFor(urlEqualTo("/api/v1/bom")))).isEmpty();
+        assertThat(wiremock.find(patchRequestedFor(urlMatching(".*")))).isEmpty();
+    }
+
+    @Test
+    void testBranchUploadHappensForNewCommitAndForArchivedVersion() {
+        // Given
+        var name = "changed-branch-project";
+        var version = "feature/changed";
+
+        wiremock.register(
+            get(urlPathEqualTo("/api/v1/project/lookup"))
+                .withQueryParam("name", equalTo(name))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                    .withBody(JsonObject.of("name", name, "version", version, "uuid", "changed-uuid", "active", false,
+                        "description", "#1234567# the project").encode()))
+        );
+        wiremock.register(
+            post(urlEqualTo("/api/v1/bom"))
+                .withMultipartRequestBody(aMultipart("projectName").withBody(equalTo(name)))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                    .withBody(JsonObject.of("token", "changed-token", "projectUuid", "changed-uuid").encode()))
+        );
+        wiremock.register(
+            get(urlEqualTo("/api/v1/event/token/changed-token"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody("{\"processing\":false}"))
+        );
+        wiremock.register(
+            patch(urlEqualTo("/api/v1/project/changed-uuid"))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody("{}"))
+        );
+
+        var projectDetails = new RepositoryDetails(name, version, "changed", "https://github.com/x/changed", "git://github.com/x/changed.git", List.of());
+
+        // When: the version has the commit, but is archived
+        var sameCommit = await(cut.uploadBranchSBOM(projectDetails, new Bom(), name, Optional.of("1234567891011")));
+        // And: another commit
+        var otherCommit = await(cut.uploadBranchSBOM(projectDetails, new Bom(), name, Optional.of("abcdef01234567")));
+
+        // Then
+        assertThat(sameCommit).isInstanceOf(Result.Success.class);
+        assertThat(otherCommit).isInstanceOf(Result.Success.class);
+        assertThat(wiremock.find(postRequestedFor(urlEqualTo("/api/v1/bom")))).hasSize(2);
+    }
+
+    @Test
     void testUploadFallsBackToLookupWithoutProjectUuidInResponse() {
         // Given
         var name = "fallback-project";

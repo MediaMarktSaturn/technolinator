@@ -20,6 +20,13 @@ public record PullRequestEvent(
         return payload.getPullRequest().getHead().getRef();
     }
 
+    /**
+     * @return the branch the pull-request is to be merged into
+     */
+    public String baseBranch() {
+        return payload.getPullRequest().getBase().getRef();
+    }
+
     @Override
     public String ref() {
         return "refs/heads/" + branch();

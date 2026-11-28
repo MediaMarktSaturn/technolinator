@@ -1,6 +1,7 @@
 package com.mediamarktsaturn.technolinator.sbom;
 
 import com.mediamarktsaturn.technolinator.Result;
+import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.RepositoryDetails;
 import io.quarkus.logging.Log;
 import io.smallrye.mutiny.Multi;
@@ -44,9 +45,12 @@ public class DependencyTrackClient {
     private static final int METRICS_CONCURRENCY = 4;
 
     private final Set<String> reportedDeprecations = ConcurrentHashMap.newKeySet();
+    // uploads of branches in progress, by project, version and commit, so a commit pushed and opened as pull-request at once is uploaded once
+    private final ConcurrentHashMap<String, Uni<Result<Project>>> branchUploads = new ConcurrentHashMap<>();
     private final WebClient client;
     private final String dtrackBaseUrl, dtrackApiUrl, dtrackApikey;
     private final Duration bomProcessingTimeout, pollInterval;
+    private final BranchAnalysisConfig branchAnalysis;
 
     public DependencyTrackClient(
         Vertx vertx,
@@ -59,8 +63,10 @@ public class DependencyTrackClient {
         @ConfigProperty(name = "dtrack.bom_processing.timeout_seconds", defaultValue = "300")
         long bomProcessingTimeoutSeconds,
         @ConfigProperty(name = "dtrack.bom_processing.poll_interval_millis", defaultValue = "2000")
-        long pollIntervalMillis
+        long pollIntervalMillis,
+        BranchAnalysisConfig branchAnalysis
     ) {
+        this.branchAnalysis = branchAnalysis;
         this.bomProcessingTimeout = Duration.ofSeconds(bomProcessingTimeoutSeconds);
         this.pollInterval = Duration.ofMillis(pollIntervalMillis);
         this.client = WebClient.create(vertx);
@@ -70,9 +76,65 @@ public class DependencyTrackClient {
     }
 
     /**
-     * Uploads the given  [sbom] to Dependency-Track, deactivating other versions of the same project if any
+     * Uploads the given  [sbom] of the default branch to Dependency-Track as the latest version of the project, deactivating other versions of the same project if any.
+     * Other versions are left alone if branches besides the default one are analyzed, as they are the ones of these.
+     * Their projects of deleted branches are archived by the housekeeping instead.
      */
     public Uni<Result<Project>> uploadSBOM(RepositoryDetails repoDetails, Bom sbom, String projectName, Project parentProject, Optional<String> commitSha) {
+        return upload(repoDetails, sbom, projectName, parentProject, commitSha, true, !branchAnalysis.enabled());
+    }
+
+    /**
+     * Uploads the given [sbom] of a branch other than the default one to Dependency-Track, as another version of the project (named like the branch),
+     * which is neither the latest one, nor deactivates any other. An archived version of the branch gets active again.
+     * Nothing is uploaded if the version is active and has the given commit already, which is the case if the commit was analyzed by another event before
+     * (e.g. by the push of a branch, and then by the pull-request of it), and the same upload in progress is awaited instead of doing it twice.
+     */
+    public Uni<Result<Project>> uploadBranchSBOM(RepositoryDetails repoDetails, Bom sbom, String projectName, Optional<String> commitSha) {
+        return commitSha.map(sha -> {
+            var key = "%s#%s#%s".formatted(projectName, repoDetails.version(), shortCommitSha(sha));
+            return branchUploads.computeIfAbsent(key, k -> Uni.createFrom().deferred(() ->
+                    findUploadedVersion(projectName, repoDetails.version(), sha)
+                        .chain(existing -> existing
+                            .<Uni<Result<Project>>>map(project -> {
+                                Log.infof("Project %s in version %s has commit %s already, not uploading it again", projectName, repoDetails.version(), shortCommitSha(sha));
+                                return Uni.createFrom().item(Result.success(project));
+                            })
+                            .orElseGet(() -> upload(repoDetails, sbom, projectName, Project.none(), commitSha, false, false))))
+                .onTermination().invoke(() -> branchUploads.remove(k))
+                .memoize().indefinitely());
+        }).orElseGet(() -> upload(repoDetails, sbom, projectName, Project.none(), commitSha, false, false));
+    }
+
+    /**
+     * @return the project of the given name and version, if it's active and its description tells the given commit, which is set after the upload has been processed
+     */
+    private Uni<Optional<Project>> findUploadedVersion(String projectName, String projectVersion, String commitSha) {
+        return client.getAbs(dtrackApiUrl + "/project/lookup")
+            .addQueryParam("name", projectName)
+            .addQueryParam("version", projectVersion)
+            .putHeader(API_KEY, dtrackApikey)
+            .putHeader("Accept", "application/json")
+            .send()
+            .onItem().invoke(deprecationCheck("GET /project/lookup"))
+            .map(response -> {
+                if (response.statusCode() != 200) {
+                    return Optional.<Project>empty();
+                }
+                var projectJson = response.bodyAsJsonObject();
+                var projectCommitSha = parseCommitShaFromDescription(projectJson.getString("description"));
+                if (projectJson.getBoolean("active", true) && projectCommitSha.filter(shortCommitSha(commitSha)::equals).isPresent()) {
+                    var uuid = projectJson.getString("uuid");
+                    return Optional.<Project>of(Project.available("%s/projects/%s".formatted(dtrackBaseUrl, uuid), uuid, projectCommitSha));
+                }
+                return Optional.<Project>empty();
+            })
+            .onFailure().invoke(e -> Log.warnf(e, "Failed to look up project %s in version %s, uploading anyway", projectName, projectVersion))
+            .onFailure().recoverWithItem(Optional.empty());
+    }
+
+    private Uni<Result<Project>> upload(RepositoryDetails repoDetails, Bom sbom, String projectName, Project parentProject, Optional<String> commitSha,
+                                        boolean latest, boolean deactivateOtherVersions) {
         var projectVersion = repoDetails.version();
         return Uni.createFrom().item(() -> {
                 try {
@@ -88,7 +150,7 @@ public class DependencyTrackClient {
                         .attribute("projectName", projectName)
                         .attribute("projectVersion", projectVersion)
                         .attribute("autoCreate", "true")
-                        .attribute("isLatest", "true")
+                        .attribute("isLatest", String.valueOf(latest))
                         .attribute("bom", payload)
                     )
                     .onItem().invoke(deprecationCheck("POST /bom"))
@@ -102,7 +164,7 @@ public class DependencyTrackClient {
                     .onFailure(DependencyTrackClient::isRetryable).retry().atMost(3)
                     .onFailure().invoke(e -> Log.errorf(e, "Failed to upload project %s in version %s: %s", projectName, projectVersion, e.getMessage()))
                     .onItem().invoke(() -> Log.infof("Uploaded project %s in version %s", projectName, projectVersion))
-                    .call(() -> deactivatePreviousVersion(projectName, projectVersion))
+                    .call(() -> deactivateOtherVersions ? deactivatePreviousVersion(projectName, projectVersion) : Uni.createFrom().voidItem())
                     .call(response -> awaitBomProcessing(parseToken(response), projectName, projectVersion))
                     .chain(response -> resolveUploadedProject(response, projectName, projectVersion, commitSha))
                     .call(r -> {
