@@ -33,7 +33,7 @@ sequenceDiagram
             OnPushDispatcher -->> GitHub: Commit status 'OK'
             OnPushDispatcher -->> CommitStatusMetricsUpdater: Track commit status
         else Process failed
-            OnPushDispatcher -->> GitHub: Commit status 'Error'
+            OnPushDispatcher -->> GitHub: Commit status 'Error', linking to the status issue
         end
 
     end

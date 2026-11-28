@@ -131,16 +131,16 @@ public class OnPushDispatcher extends DispatcherBase {
             DoubleSupplier duration = () -> System.currentTimeMillis() - analysisStart;
             return Uni.createFrom().deferred(() -> handler.onPush(event, metadata))
                 .ifNoItem().after(analysisTimeout).fail()
-                .chain(result -> statusCommit(repo, commitSha, defaultBranch, metadata)
-                    .chain(statusCommit -> reportAnalysisResult(result, repo, statusCommit, metadata, defaultBranch)))
-                .onFailure(TimeoutException.class).call(timeout -> defaultBranch
-                    ? reportTimeout(repo, metadata, analysisStartedAt, event.config())
-                    : Uni.createFrom().voidItem())
+                .chain(outcome -> statusCommit(repo, commitSha, defaultBranch, metadata)
+                    .chain(statusCommit -> reportAnalysisResult(outcome.project(), repo, statusCommit, metadata, defaultBranch, outcome.statusIssueUrl())))
                 .onFailure().recoverWithUni(failure -> {
                     metadata.writeToMDC();
                     Log.errorf(failure, "Failed to handle ref %s of repository %s", pushRef, repoUrl);
-                    return statusCommit(repo, commitSha, defaultBranch, metadata)
-                        .chain(statusCommit -> reportFailure(repo, statusCommit, failure, metadata));
+                    var statusIssueUrl = failure instanceof TimeoutException && defaultBranch
+                        ? reportTimeout(repo, metadata, analysisStartedAt, event.config())
+                        : Uni.createFrom().item(Optional.<String>empty());
+                    return statusIssueUrl.chain(issueUrl -> statusCommit(repo, commitSha, defaultBranch, metadata)
+                        .chain(statusCommit -> reportFailure(repo, statusCommit, failure, issueUrl, metadata)));
                 }).onTermination().invoke(() -> metricsPublisher.reportAnalysisCompletion(repoName, "push"))
                 .onItem().invoke(pushResult -> {
                     metadata.writeToMDC();
@@ -167,17 +167,23 @@ public class OnPushDispatcher extends DispatcherBase {
         });
     }
 
-    Uni<Void> reportTimeout(GHRepository repo, Command.Metadata metadata, Instant started, Optional<TechnolinatorConfig> config) {
+    /**
+     * @return the link to the status issue telling about the timeout, empty if there is none
+     */
+    Uni<Optional<String>> reportTimeout(GHRepository repo, Command.Metadata metadata, Instant started, Optional<TechnolinatorConfig> config) {
         if (failureReporter == null) {
-            return Uni.createFrom().voidItem();
+            return Uni.createFrom().item(Optional.empty());
         }
         return failureReporter.onDefaultBranchTimeout(new FailureReporter.Context(repo, metadata, started, config));
     }
 
-    Uni<PushResult> reportFailure(GHRepository repo, Optional<String> commitSha, Throwable failure, Command.Metadata metadata) {
+    /**
+     * @param statusIssueUrl the status issue telling about the failure, which the commit status links to
+     */
+    Uni<PushResult> reportFailure(GHRepository repo, Optional<String> commitSha, Throwable failure, Optional<String> statusIssueUrl, Command.Metadata metadata) {
         var reason = failure instanceof TimeoutException ? "timed out" : "failed";
         return commitSha
-            .map(commit -> createGHCommitStatus(commit, repo, GHCommitState.FAILURE, null, "SBOM analysis " + reason, metadata)
+            .map(commit -> createGHCommitStatus(commit, repo, GHCommitState.FAILURE, statusIssueUrl.orElse(null), "SBOM analysis " + reason, metadata)
                 .map(commitStatus -> new PushResult(commitStatus, MetricStatusAnalysis.ERROR)))
             .orElseGet(() -> Uni.createFrom().item(new PushResult(null, MetricStatusAnalysis.ERROR)));
     }
@@ -224,18 +230,22 @@ public class OnPushDispatcher extends DispatcherBase {
     }
 
     Uni<PushResult> reportAnalysisResult(Result<Project> uploadResult, GHRepository repo, Optional<String> commitSha, Command.Metadata metadata) {
-        return reportAnalysisResult(uploadResult, repo, commitSha, metadata, true);
+        return reportAnalysisResult(uploadResult, repo, commitSha, metadata, true, Optional.empty());
     }
 
     /**
-     * @param trackMetrics whether the Dependency-Track metrics are added to the commit status later on, which is for the default branch only,
-     *                     as they tell about the latest version of the projects
+     * @param trackMetrics   whether the Dependency-Track metrics are added to the commit status later on, which is for the default branch only,
+     *                       as they tell about the latest version of the projects
+     * @param statusIssueUrl the status issue telling about the failure of the analysis, which the commit status of a failure links to
      */
-    Uni<PushResult> reportAnalysisResult(Result<Project> uploadResult, GHRepository repo, Optional<String> commitSha, Command.Metadata metadata, boolean trackMetrics) {
+    Uni<PushResult> reportAnalysisResult(Result<Project> uploadResult, GHRepository repo, Optional<String> commitSha, Command.Metadata metadata,
+                                         boolean trackMetrics, Optional<String> statusIssueUrl) {
         final GHCommitState state;
         final MetricStatusAnalysis metricStatus;
         final String url;
         final String desc;
+        // the projects the status tells about
+        List<String> projectIds = List.of();
         switch (uploadResult) {
             case Result.Success<Project> s -> {
                 state = GHCommitState.SUCCESS;
@@ -244,11 +254,13 @@ public class OnPushDispatcher extends DispatcherBase {
                         url = a.url();
                         desc = "SBOM available";
                         metricStatus = MetricStatusAnalysis.OK;
+                        projectIds = List.of(a.projectId());
                     }
                     case Project.List l -> {
                         url = l.searchUrl();
                         desc = "SBOMs available";
                         metricStatus = MetricStatusAnalysis.OK;
+                        projectIds = l.projectIds();
                     }
                     case Project.None n -> {
                         url = null;
@@ -261,16 +273,17 @@ public class OnPushDispatcher extends DispatcherBase {
                 desc = getDescriptionFromFailure(f);
                 state = GHCommitState.ERROR;
                 metricStatus = MetricStatusAnalysis.ERROR;
-                url = null;
+                url = statusIssueUrl.orElse(null);
             }
         }
 
         // without a commit there's nothing to attach the status to, but the outcome is still worth a metric
+        final var trackedProjectIds = projectIds;
         return commitSha
             .map(commit -> createGHCommitStatus(commit, repo, state, url, desc, metadata)
                 .invoke(() -> {
                     if (trackMetrics) {
-                        trackDependencyTrackMetrics(repo, commit, state, url, desc);
+                        trackDependencyTrackMetrics(repo, commit, state, url, desc, trackedProjectIds);
                     }
                 })
                 .map(commitStatus -> new PushResult(commitStatus, metricStatus)))
@@ -279,12 +292,12 @@ public class OnPushDispatcher extends DispatcherBase {
 
     /**
      * Dependency-Track analyses the uploaded SBOM after the commit status was written, so it's asked for its risk score and vulnerabilities
-     * later on, to add them to the status, see {@link CommitStatusMetricsUpdater}.
+     * later on, to add them to the status, see {@link CommitStatusMetricsUpdater}. The metrics are the ones of the projects uploaded by the analysis.
      */
-    private void trackDependencyTrackMetrics(GHRepository repo, String commitSha, GHCommitState state, String url, String description) {
+    private void trackDependencyTrackMetrics(GHRepository repo, String commitSha, GHCommitState state, String url, String description, List<String> projectIds) {
         if (metricsUpdater != null && Boolean.TRUE.equals(enabledCommitStatusWrite)
-            && state == GHCommitState.SUCCESS && CommitStatuses.isSbomAvailable(description)) {
-            metricsUpdater.track(new CommitStatusMetricsUpdater.Target(repo.getFullName(), commitSha, url, description));
+            && state == GHCommitState.SUCCESS && CommitStatuses.isSbomAvailable(description) && !projectIds.isEmpty()) {
+            metricsUpdater.track(new CommitStatusMetricsUpdater.Target(repo.getFullName(), commitSha, url, description, projectIds));
         }
     }
 

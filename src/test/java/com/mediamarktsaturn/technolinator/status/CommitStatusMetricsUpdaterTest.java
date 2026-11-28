@@ -14,7 +14,6 @@ import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GitHub;
 import org.mockito.Mockito;
 
-import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -57,10 +57,7 @@ class CommitStatusMetricsUpdaterTest {
         when(installation.getId()).thenReturn(42L);
         when(provider.getInstallationClient(42L)).thenReturn(installationClient);
         when(installationClient.getRepository(FULL_NAME)).thenReturn(repository);
-        when(repository.getName()).thenReturn("shop");
-        when(repository.getGitTransportUrl()).thenReturn("git://github.com/acme/shop.git");
-        when(repository.getHtmlUrl()).thenReturn(URI.create("https://github.com/acme/shop").toURL());
-        when(dtrack.searchProjects("shop")).thenReturn(Uni.createFrom().item(List.of(PROJECT)));
+        when(dtrack.getProject("p1")).thenReturn(Uni.createFrom().item(Optional.of(PROJECT)));
         updater = updater(true, Duration.ofSeconds(10));
     }
 
@@ -69,7 +66,7 @@ class CommitStatusMetricsUpdaterTest {
     }
 
     private CommitStatusMetricsUpdater.Target target(String sha) {
-        return new CommitStatusMetricsUpdater.Target(FULL_NAME, sha, "https://dtrack.example.com/projects/p1", "SBOM available");
+        return new CommitStatusMetricsUpdater.Target(FULL_NAME, sha, "https://dtrack.example.com/projects/p1", "SBOM available", List.of("p1"));
     }
 
     @Test
@@ -119,6 +116,52 @@ class CommitStatusMetricsUpdaterTest {
 
         await().untilAsserted(() -> assertThat(updater.pending()).isZero());
         verify(repository, never()).createCommitStatus(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void usesTheMetricsOfTheUploadedProjectsOnly() throws Exception {
+        var module = new DependencyTrackProject("p2", "shop-api", "main", true, Optional.of("parent"), List.of(), Optional.empty());
+        when(dtrack.getProject("p2")).thenReturn(Uni.createFrom().item(Optional.of(module)));
+        when(dtrack.getCurrentMetrics(any())).thenReturn(Uni.createFrom().item(Optional.of(METRICS)));
+
+        updater.track(new CommitStatusMetricsUpdater.Target(FULL_NAME, "c0ffee", "https://dtrack.example.com/projects?searchText=shop", "SBOMs available", List.of("p1", "p2")));
+
+        await().untilAsserted(() -> verify(repository).createCommitStatus(eq("c0ffee"), eq(GHCommitState.SUCCESS), anyString(), anyString(), anyString()));
+        verify(dtrack).getCurrentMetrics(argThat(projects -> projects.size() == 2 && projects.containsAll(List.of(PROJECT, module))));
+        verify(dtrack, never()).searchProjects(any());
+    }
+
+    @Test
+    void givesUpIfAnUploadedProjectIsGone() throws Exception {
+        var archived = new DependencyTrackProject("p2", "shop-api", "main", false, Optional.empty(), List.of(), Optional.empty());
+        when(dtrack.getProject("p2")).thenReturn(Uni.createFrom().item(Optional.of(archived)));
+        when(dtrack.getProject("p3")).thenReturn(Uni.createFrom().item(Optional.empty()));
+
+        updater.track(new CommitStatusMetricsUpdater.Target(FULL_NAME, "c0ffee", "https://dtrack.example.com/projects?searchText=shop", "SBOMs available", List.of("p1", "p2", "p3")));
+
+        await().untilAsserted(() -> assertThat(updater.pending()).isZero());
+        verify(dtrack, never()).getCurrentMetrics(any());
+        verify(repository, never()).createCommitStatus(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void triesAgainIfAProjectCantBeFetched() throws Exception {
+        when(dtrack.getProject("p1"))
+            .thenReturn(Uni.createFrom().failure(new IllegalStateException("403")))
+            .thenReturn(Uni.createFrom().item(Optional.of(PROJECT)));
+        when(dtrack.getCurrentMetrics(List.of(PROJECT))).thenReturn(Uni.createFrom().item(Optional.of(METRICS)));
+
+        updater.track(target("c0ffee"));
+
+        await().untilAsserted(() -> verify(repository).createCommitStatus(eq("c0ffee"), eq(GHCommitState.SUCCESS), anyString(), anyString(), anyString()));
+    }
+
+    @Test
+    void doesNothingWithoutUploadedProjects() {
+        updater.track(new CommitStatusMetricsUpdater.Target(FULL_NAME, "c0ffee", null, "SBOM available", List.of()));
+
+        assertThat(updater.pending()).isZero();
+        Mockito.verifyNoInteractions(dtrack);
     }
 
     @Test

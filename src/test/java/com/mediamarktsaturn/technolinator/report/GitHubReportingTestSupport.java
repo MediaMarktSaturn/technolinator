@@ -235,6 +235,10 @@ abstract class GitHubReportingTestSupport {
     }
 
     Result<Project> pushTo(String ref, String sha, Optional<TechnolinatorConfig> config) throws IOException {
+        return pushOutcome(ref, sha, config).project();
+    }
+
+    AnalysisOutcome pushOutcome(String ref, String sha, Optional<TechnolinatorConfig> config) throws IOException {
         var payload = mock(GHEventPayload.Push.class);
         when(payload.getRepository()).thenReturn(freshRepository());
         when(payload.getRef()).thenReturn(ref);

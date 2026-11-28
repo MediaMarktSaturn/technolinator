@@ -4,9 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 /**
  * Everything worth knowing about a failed analysis which is going to be shown to the repository owners.
@@ -71,39 +74,41 @@ public record FailureReport(
     /**
      * A single failed tool run, e.g. the cdxgen run for one project of the repository.
      *
-     * @param location  the analysed folder relative to the repository root, empty for the root itself or if unknown
-     * @param tool      the tool which most probably failed, determined heuristically from the output
-     * @param errorLine the line of the output which caused the classification, may be empty
-     * @param excerpt   the most relevant parts of the output, may be empty
-     * @param kind      whom the failure is attributable to, only repository fixable failures and repeated timeouts get reported at all
+     * @param notes       remarks of Technolinator about the run, e.g. that a preparation was skipped
+     * @param excerpt     the most relevant parts of the output, may be empty
+     * @param kind        whom the failure is attributable to, only repository fixable failures and repeated timeouts get reported at all
+     * @param location    the analysed folder relative to the repository root, empty for the root itself or if unknown
+     * @param environment the environment the command ran with, sorted by name and <b>already masked</b>; empty if unknown or not worth telling
+     * @param excludes    files and folders removed from the analysed folder before the command ran, relative to it; empty if unknown
      */
     public record ToolFailure(
         String project,
-        String tool,
         String command,
         Integer exitCode,
-        String summary,
-        String errorLine,
-        String hint,
+        List<String> notes,
         String excerpt,
         String errorHash,
         FailureKind kind,
-        String location
+        String location,
+        SortedMap<String, String> environment,
+        List<String> excludes
     ) {
+
+        public ToolFailure {
+            notes = notes == null ? List.of() : List.copyOf(notes);
+            environment = environment == null ? Collections.emptySortedMap() : Collections.unmodifiableSortedMap(new TreeMap<>(environment));
+            excludes = excludes == null ? List.of() : List.copyOf(excludes);
+        }
 
         public ToolFailure(
             String project,
-            String tool,
             String command,
             Integer exitCode,
-            String summary,
-            String errorLine,
-            String hint,
             String excerpt,
             String errorHash,
             FailureKind kind
         ) {
-            this(project, tool, command, exitCode, summary, errorLine, hint, excerpt, errorHash, kind, "");
+            this(project, command, exitCode, List.of(), excerpt, errorHash, kind, "", null, null);
         }
     }
 

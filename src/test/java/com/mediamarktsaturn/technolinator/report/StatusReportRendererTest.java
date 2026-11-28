@@ -30,9 +30,11 @@ class StatusReportRendererTest {
             .contains("[`sha-1772")
             .contains("/commit/sha-")
             .contains("trace01")
-            .contains("**Key error:** `Could not resolve foo:bar`")
+            .doesNotContain("Key error")
             .contains("**Exit code:** `1`")
-            .contains("**How to fix:** Check the dependency.")
+            .doesNotContain("What happened")
+            .doesNotContain("How to fix")
+            .doesNotContain("probably")
             .contains("<summary>Log excerpt</summary>")
             .contains("[ERROR] Could not resolve foo:bar")
             .contains("cc @acme/owners")
@@ -50,7 +52,6 @@ class StatusReportRendererTest {
         var body = StatusReportRenderer.issueBody(report(T0, "sha", failure("shop", "err with ` and ``` ticks", excerpt)), T0, List.of());
 
         assertThat(body).contains("`````\n" + excerpt + "\n`````");
-        assertThat(body).contains("```` err with ` and ``` ticks ````");
     }
 
     @Test
@@ -147,7 +148,100 @@ class StatusReportRendererTest {
 
         assertThat(comment).doesNotContain(secretish).doesNotContain("Log excerpt")
             .contains("Logs are not shown for pull requests from forks")
-            .contains("Maven could not resolve dependencies");
+            .contains("**Command:** `cdxgen -o bom.json`");
+    }
+
+    @Test
+    void notesOfTechnolinatorAreShown() {
+        var failure = new FailureReport.ToolFailure("shop", "cdxgen -o bom.json", 1, List.of("The `prepare` script of this project was not run."),
+            "log", "hash", FailureKind.REPO_ACTIONABLE, "", null, null);
+
+        assertThat(StatusReportRenderer.issueBody(report(T0, "sha", failure), T0, List.of()))
+            .contains("**Note:** The `prepare` script of this project was not run.");
+    }
+
+    @Test
+    void timeoutsAreToldEvenWithoutLogs() {
+        var timeout = new FailureReport.ToolFailure("acme/shop", "", null, List.of("The analysis did not finish in time."), "", "hash",
+            FailureKind.TIMEOUT, "", null, null);
+
+        assertThat(StatusReportRenderer.pullRequestFailureComment(report(T0, "sha", timeout), false, null, MARKER))
+            .contains("**Note:** The analysis did not finish in time.");
+    }
+
+    private static final java.util.SortedMap<String, String> ENVIRONMENT = new java.util.TreeMap<>(java.util.Map.of(
+        "PATH", "/app/sdks/bin:/usr/bin", "GITHUB_TOKEN", "***", "JAVA_HOME", "/opt/it's", "MVN_ARGS", "-B -ntp", "bad name; rm -rf ~", "x"));
+
+    @Test
+    void issueExplainsHowToRunCdxgenLocally() {
+        var failure = TestReports.failureWithEnvironment("importer", "services/importer", ENVIRONMENT, List.of(".github", "mvnw", "docs/it's"));
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", failure), T0, List.of());
+
+        assertThat(body).contains("<summary>Reproduce locally</summary>")
+            .contains("](" + StatusReportRenderer.TOOLS_DOCS_URL + ")")
+            .contains("# 1. a clean checkout")
+            .contains("git clone 'https://github.com/acme/shop.git' repo && cd repo")
+            .contains("git checkout 'sha1'")
+            .contains("# 2. the folder which is analysed\ncd 'services/importer'")
+            .contains("# 3. what Technolinator removes from the analysed folder beforehand\nrm -rf -- '.github' 'mvnw' 'docs/it'\\''s'")
+            .contains("# 4. the environment of cdxgen")
+            .contains("export GITHUB_TOKEN='***'")
+            .contains("export MVN_ARGS='-B -ntp'")
+            .contains("export JAVA_HOME='/opt/it'\\''s'")
+            .contains("# 5. cdxgen\ncdxgen --spec-version 1.7 -o sbom.json -r --project-name importer --no-validate")
+            .doesNotContain("export PATH").doesNotContain("/app/sdks")
+            .doesNotContain("rm -rf ~");
+        assertThat(body.indexOf("export GITHUB_TOKEN")).isLessThan(body.indexOf("export JAVA_HOME")).isLessThan(body.indexOf("export MVN_ARGS"));
+    }
+
+    @Test
+    void unsafeExcludesAreNeverPutIntoTheScript() {
+        var failure = TestReports.failureWithEnvironment("shop", "", ENVIRONMENT, List.of("../outside", "/etc", "~", ".", "a/../../b", " ", "target"));
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", failure), T0, List.of());
+
+        assertThat(body).contains("rm -rf -- 'target'\n").doesNotContain("outside").doesNotContain("/etc").doesNotContain("a/../../b");
+    }
+
+    @Test
+    void noStepForFolderOrExcludesIfThereAreNone() {
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", TestReports.failureWithEnvironment("shop", "", ENVIRONMENT)), T0, List.of());
+
+        assertThat(body).contains("# 2. the environment of cdxgen").contains("# 3. cdxgen").doesNotContain("rm -rf");
+    }
+
+    @Test
+    void localReproductionWithoutFolderAndCommitStaysAtTheRoot() {
+        var failure = TestReports.failureWithEnvironment("shop", "", ENVIRONMENT);
+        var base = report(T0, "sha", failure);
+        var noCommit = new FailureReport(base.repoFullName(), base.repoHtmlUrl(), base.branch(), Optional.empty(), base.started(), base.traceId(), base.failures());
+
+        var body = StatusReportRenderer.issueBody(noCommit, T0, List.of());
+
+        assertThat(body).contains("git checkout 'main'").doesNotContain("the folder which is analysed");
+    }
+
+    @Test
+    void localReproductionIsOmittedForForksAndWithoutEnvironment() {
+        var withEnv = report(T0, "sha", TestReports.failureWithEnvironment("shop", "", ENVIRONMENT));
+
+        assertThat(StatusReportRenderer.pullRequestFailureComment(withEnv, false, null, MARKER)).doesNotContain("Reproduce locally");
+        assertThat(StatusReportRenderer.pullRequestFailureComment(withEnv, true, null, MARKER)).contains("Reproduce locally");
+        assertThat(StatusReportRenderer.issueBody(report(T0, "boom"), T0, List.of())).doesNotContain("Reproduce locally");
+    }
+
+    @Test
+    void hugeEnvironmentsAreCut() {
+        var env = new java.util.TreeMap<String, String>();
+        for (var i = 0; i < 500; i++) {
+            env.put("VAR_" + i, "v".repeat(1_000));
+        }
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha", TestReports.failureWithEnvironment("shop", "", env)), T0, List.of());
+
+        assertThat(body.length()).isLessThan(StatusReportRenderer.MAX_BODY_LENGTH);
+        assertThat(body).contains("more variables not shown").contains("[...]");
     }
 
     @Test
@@ -205,8 +299,8 @@ class StatusReportRendererTest {
 
     @Test
     void partialFailureOfMultiProjectRepositoryIsSaidSo() {
-        var failure = new FailureReport.ToolFailure("shop-importer", "gradle", "cdxgen -o bom.json", 1, "The Gradle build failed",
-            "FAILURE: Build failed", "Fix it.", "log", "hash", FailureKind.REPO_ACTIONABLE, "services/importer");
+        var failure = new FailureReport.ToolFailure("shop-importer", "cdxgen -o bom.json", 1, List.of(), "log", "hash",
+            FailureKind.REPO_ACTIONABLE, "services/importer", null, null);
         var base = report(T0, "sha", failure);
         var partial = new FailureReport(base.repoFullName(), base.repoHtmlUrl(), base.branch(), base.commitSha(), base.started(), base.traceId(),
             base.failures(), new FailureReport.Scope(9, 1, List.of("shop-backend", "shop-frontend")));
@@ -216,7 +310,7 @@ class StatusReportRendererTest {
 
         assertThat(issue).contains("could not create the SBOM of 1 of 9 projects")
             .contains("The other 8 projects were analysed successfully (`shop-backend`, `shop-frontend`), only the projects below are affected.")
-            .contains("### `shop-importer` – probably `gradle`")
+            .contains("### `shop-importer`\n")
             .contains("**Module:** `services/importer`");
         assertThat(comment).contains("could not create the SBOM of 1 of 9 projects").contains("The other 8 projects were analysed successfully")
             .contains("**Module:** `services/importer`");
@@ -238,7 +332,7 @@ class StatusReportRendererTest {
     }
 
     private static FailureReport.ToolFailure withKind(FailureReport.ToolFailure f, FailureKind kind) {
-        return new FailureReport.ToolFailure(f.project(), f.tool(), f.command(), f.exitCode(), f.summary(), f.errorLine(), f.hint(), f.excerpt(), f.errorHash(), kind);
+        return new FailureReport.ToolFailure(f.project(), f.command(), f.exitCode(), f.notes(), f.excerpt(), f.errorHash(), kind, f.location(), f.environment(), f.excludes());
     }
 
     @Test
@@ -285,6 +379,6 @@ class StatusReportRendererTest {
     void causeChangedComment() {
         var comment = StatusReportRenderer.issueCauseChangedComment(report(T0, "new problem"));
 
-        assertThat(comment).contains("cause of the failure changed").contains("`shop`").contains("Maven could not resolve dependencies");
+        assertThat(comment).contains("cause of the failure changed").contains("- `shop`");
     }
 }

@@ -7,7 +7,16 @@ import java.util.Optional;
  */
 public sealed interface Project {
 
-    record List(String searchUrl) implements Project {
+    /**
+     * Several projects, uploaded for the modules of a repository
+     *
+     * @param searchUrl  the search for the projects of the repository in Dependency-Track
+     * @param projectIds ids of the uploaded projects, without the parent grouping them
+     */
+    record List(String searchUrl, java.util.List<String> projectIds) implements Project {
+        public List {
+            projectIds = java.util.List.copyOf(projectIds);
+        }
     }
 
     record Available(String url, String projectId, Optional<String> commitSha) implements Project {
@@ -16,8 +25,8 @@ public sealed interface Project {
     record None() implements Project {
     }
 
-    static Project list(String searchUrl) {
-        return new List(searchUrl);
+    static Project list(String searchUrl, java.util.List<String> projectIds) {
+        return new List(searchUrl, projectIds);
     }
 
     static Project available(String url, String projectId, Optional<String> commitSha) {

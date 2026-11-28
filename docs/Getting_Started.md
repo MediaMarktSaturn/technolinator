@@ -27,6 +27,8 @@ flowchart LR
    (Derived from the API calls Technolinator makes: BOM upload and processing state, project create/lookup/list and project updates like tags and archiving. `PORTFOLIO_MANAGEMENT` is needed for the latter.)
 3. Copy the team's API key, it's your `DTRACK_APIKEY`.
 
+The reasons for each permission, the affected features and Dependency-Track's portfolio access control are described in [Dependency-Track access](Dependency-Track_Access.md).
+
 ## 2. Register the GitHub App
 
 Technolinator's own communication with GitHub (receiving events, reading repositories, writing commit statuses and pull request comments) runs as a GitHub App, so you have to register one. This has to be done once, the generic procedure is described in the [Quarkus GitHub App docs](https://docs.quarkiverse.io/quarkus-github-app/dev/register-github-app.html), the values for Technolinator are:

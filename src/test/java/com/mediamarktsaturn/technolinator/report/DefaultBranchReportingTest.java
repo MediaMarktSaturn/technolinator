@@ -63,13 +63,30 @@ class DefaultBranchReportingTest extends GitHubReportingTestSupport {
             assertThat(issue.assignees).containsExactly("alice");
             assertThat(issue.body)
                 .contains("`shop`")
-                .contains("probably `maven`")
+                .doesNotContain("What happened")
+                .doesNotContain("How to fix")
+                .doesNotContain("probably")
                 .contains("Log excerpt")
                 .contains("Could not resolve dependencies")
                 .contains("[`c0ffee01`](https://github.com/acme/shop/commit/c0ffee01)")
                 .contains("cc @org/team");
             assertThat(markerOf(issue).state()).isEqualTo(StatusMarker.State.FAILED);
             assertThat(github.commentsOf(issue.number)).isEmpty();
+        }
+
+        @Test
+        void tellsTheStatusIssueForTheCommitStatusToLinkTo() throws IOException {
+            breakMaven();
+
+            var created = pushOutcome("refs/heads/main", nextCommit(), Optional.empty());
+            var updated = pushOutcome("refs/heads/main", nextCommit(), Optional.empty());
+
+            var issue = github.openIssues().getFirst();
+            assertThat(created.statusIssueUrl()).hasValueSatisfying(url -> assertThat(url).endsWith("/issues/" + issue.number));
+            assertThat(updated.statusIssueUrl()).isEqualTo(created.statusIssueUrl());
+
+            fixEverything();
+            assertThat(pushOutcome("refs/heads/main", nextCommit(), Optional.empty()).statusIssueUrl()).isEmpty();
         }
 
         @Test
@@ -90,7 +107,7 @@ class DefaultBranchReportingTest extends GitHubReportingTestSupport {
             pushToDefaultBranch();
 
             assertThat(github.openIssues()).singleElement().satisfies(issue ->
-                assertThat(issue.body).contains("probably `gradle`").contains("Could not resolve all files"));
+                assertThat(issue.body).contains("Could not resolve all files"));
         }
 
         @Test
@@ -417,9 +434,10 @@ class DefaultBranchReportingTest extends GitHubReportingTestSupport {
             useReporter(FailureReporter.Mode.DRY_RUN, List.of(), false, 2);
             breakMaven();
 
-            var result = pushToDefaultBranch();
+            var result = pushOutcome("refs/heads/main", nextCommit(), Optional.empty());
 
-            assertThat(result).isInstanceOf(Result.Failure.class);
+            assertThat(result.project()).isInstanceOf(Result.Failure.class);
+            assertThat(result.statusIssueUrl()).isEmpty();
             assertThat(github.writes()).isEmpty();
             assertThat(github.requests()).anyMatch(r -> r.method().equals("GET") && r.path().equals(ISSUES_PATH));
         }

@@ -96,6 +96,27 @@ class SecretRedactorTest {
     }
 
     @Test
+    void environmentsAreMaskedByNameAndByKnownSecretValues() {
+        var redactor = new SecretRedactor(List.of("s3cr3t-value-123"), List.of("CUSTOM_CRED"));
+
+        var masked = redactor.maskEnvironment(java.util.Map.of(
+            "GITHUB_TOKEN", "ghs_whatever",
+            "NPM_PASSWORD", "x",
+            "CUSTOM_CRED", "plain",
+            "REGISTRY_AUTH", "user:s3cr3t-value-123",
+            "MVN_ARGS", "-B -ntp",
+            "JAVA_HOME", "/opt/jdk-21"));
+
+        assertThat(masked).containsExactly(
+            java.util.Map.entry("CUSTOM_CRED", "***"),
+            java.util.Map.entry("GITHUB_TOKEN", "***"),
+            java.util.Map.entry("JAVA_HOME", "/opt/jdk-21"),
+            java.util.Map.entry("MVN_ARGS", "-B -ntp"),
+            java.util.Map.entry("NPM_PASSWORD", "***"),
+            java.util.Map.entry("REGISTRY_AUTH", "***"));
+    }
+
+    @Test
     void multiLineSecretsAreRedactedLineByLine() {
         var redactor = new SecretRedactor(List.of("-----BEGIN KEY-----\nabcdefghijklmnop\nqrstuvwxyz012345"));
 

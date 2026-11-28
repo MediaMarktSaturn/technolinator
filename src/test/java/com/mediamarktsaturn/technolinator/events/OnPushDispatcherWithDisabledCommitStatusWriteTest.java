@@ -1,6 +1,7 @@
 package com.mediamarktsaturn.technolinator.events;
 
 import com.mediamarktsaturn.technolinator.CustomTestProfiles;
+import com.mediamarktsaturn.technolinator.handler.AnalysisOutcome;
 import com.mediamarktsaturn.technolinator.handler.AnalysisProcessHandler;
 import com.mediamarktsaturn.technolinator.Result;
 import com.mediamarktsaturn.technolinator.sbom.Project;
@@ -35,7 +36,7 @@ class OnPushDispatcherWithDisabledCommitStatusWriteTest {
     void setup() {
         Mockito.reset(handler);
         Mockito.when(handler.onPush(any(), any()))
-            .thenReturn(Uni.createFrom().item(Result.success(new Project.None())));
+            .thenReturn(Uni.createFrom().item(AnalysisOutcome.withoutVulnerabilities(Result.success(new Project.None()))));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.mediamarktsaturn.technolinator.report;
 
+import com.mediamarktsaturn.technolinator.os.ChildEnvironment;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -9,6 +10,10 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +28,11 @@ import java.util.regex.Pattern;
 public class SecretRedactor {
 
     public static final String MASK = "[REDACTED]";
+
+    /**
+     * What replaces the values of secret environment variables when the environment of a process is shown.
+     */
+    public static final String ENV_MASK = "***";
 
     private static final int MIN_SECRET_LENGTH = 6;
     private static final int MIN_SECRET_LINE_LENGTH = 12;
@@ -51,11 +61,21 @@ public class SecretRedactor {
      */
     private final List<String> secrets;
 
+    /**
+     * Names of environment variables whose values are secrets, whatever their names look like.
+     */
+    private final Set<String> sensitiveEnvNames;
+
     public SecretRedactor() {
-        this(collectRuntimeSecrets());
+        this(collectRuntimeSecrets(), collectSensitiveEnvNames());
     }
 
     public SecretRedactor(Collection<String> secrets) {
+        this(secrets, Set.of());
+    }
+
+    public SecretRedactor(Collection<String> secrets, Collection<String> sensitiveEnvNames) {
+        this.sensitiveEnvNames = Set.copyOf(sensitiveEnvNames);
         var values = new ArrayList<String>();
         for (var secret : secrets) {
             if (secret == null) {
@@ -91,6 +111,22 @@ public class SecretRedactor {
         result = replaceKeepingPrefix(KEY_VALUE, result, 1, 2);
         result = KNOWN_TOKEN.matcher(result).replaceAll(Matcher.quoteReplacement(MASK));
         result = JWT.matcher(result).replaceAll(Matcher.quoteReplacement(MASK));
+        return result;
+    }
+
+    /**
+     * Masks the values of an environment, which is shown to enable others to run the same process:
+     * the values of variables looking like holding a secret, named sensitive, or containing a known secret are replaced by {@link #ENV_MASK}.
+     * Everything else is kept as it is.
+     *
+     * @return the environment sorted by name
+     */
+    public SortedMap<String, String> maskEnvironment(Map<String, String> environment) {
+        var result = new TreeMap<String, String>();
+        environment.forEach((name, value) -> {
+            var secret = ChildEnvironment.isSecretName(name) || sensitiveEnvNames.contains(name);
+            result.put(name, secret || value == null || !redact(value).equals(value) ? ENV_MASK : value);
+        });
         return result;
     }
 
@@ -149,6 +185,14 @@ public class SecretRedactor {
         names.addAll(split(env.get("ALLOWED_ENV_SUBSTITUTIONS")));
         names.forEach(name -> values.add(env.get(name)));
         return values;
+    }
+
+    static List<String> collectSensitiveEnvNames() {
+        var env = System.getenv();
+        var names = new ArrayList<String>();
+        names.addAll(split(env.get("SENSITIVE_ENV_VARS")));
+        names.addAll(split(env.get("ALLOWED_ENV_SUBSTITUTIONS")));
+        return names;
     }
 
     private static List<String> split(String commaSeparated) {

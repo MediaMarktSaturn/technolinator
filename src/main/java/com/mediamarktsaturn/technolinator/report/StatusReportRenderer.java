@@ -5,7 +5,9 @@ import com.mediamarktsaturn.technolinator.Commons;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -25,11 +27,18 @@ public final class StatusReportRenderer {
      */
     public static final String CONFIG_DOCS_URL = "https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/Repository_Config.md";
 
+    /**
+     * Where the tools Technolinator uses to analyse repositories are described, for the people who get to know them by a failure report.
+     */
+    public static final String TOOLS_DOCS_URL = "https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/Analysis.md#tools";
+
     static final int MAX_EXCERPT_LENGTH = 30_000;
     static final int MIN_EXCERPT_LENGTH = 2_000;
     static final int MAX_SHOWN_FAILURES = 5;
     static final int MAX_LISTED_PROJECTS = 10;
     static final int MAX_INLINE_LENGTH = 500;
+    static final int MAX_ENV_VALUE_LENGTH = 300;
+    static final int MAX_ENV_LENGTH = 4_000;
     static final int MAX_TITLE_LENGTH = 256;
     /**
      * Space of a failure comment which is guaranteed for the other content, which is the vulnerability report.
@@ -37,13 +46,16 @@ public final class StatusReportRenderer {
      */
     static final int MAX_OTHER_CONTENT_LENGTH = 25_000;
     /**
-     * What the details of a failure need besides the excerpt: the project, the command, the error line and the explanations.
+     * What the details of a failure need besides the excerpt: the project, the command, the notes and the instructions to reproduce it.
      */
-    private static final int FAILURE_OVERHEAD = 2_500;
+    private static final int FAILURE_OVERHEAD = 7_000;
 
     private static final String TICK = "\u0060";
     private static final Pattern BACKTICK_RUN = Pattern.compile("\u0060+");
     private static final Pattern LINE_BREAKS = Pattern.compile("[\r\n]+");
+    private static final Set<String> HIDDEN_ENV_NAMES = Set.of("PATH");
+    private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern SHELL_SAFE_WORD = Pattern.compile("[A-Za-z0-9_@%+=:,./-]+");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
 
     private StatusReportRenderer() {
@@ -106,7 +118,7 @@ public final class StatusReportRenderer {
     public static String issueCauseChangedComment(FailureReport report) {
         var failures = report.failures();
         var summaries = failures.stream().limit(MAX_SHOWN_FAILURES)
-            .map(f -> "- " + code(f.project()) + ": " + f.summary())
+            .map(f -> "- " + code(f.project()))
             .collect(Collectors.joining("\n"));
         if (failures.size() > MAX_SHOWN_FAILURES) {
             summaries += "\n- and " + (failures.size() - MAX_SHOWN_FAILURES) + " more";
@@ -225,7 +237,7 @@ public final class StatusReportRenderer {
         var location = pullRequest ? "comment on this pull request" : "description of this issue";
         var prompt = (pullRequest ? "@copilot " : "")
             + "Technolinator could not create the SBOM of " + subject + ". "
-            + "Read the entire " + location + ", including the collapsed log excerpts, to find the cause. "
+            + "Read the entire " + location + ", including the collapsed log excerpts and the instructions to reproduce the failure locally, to find the cause. "
             + "Technolinator runs cdxgen, which calls the build tools of this repository on a clean checkout, "
             + "without credentials and with access to public package repositories only. "
             + "Fix the cause in this repository: in the build files and lock files, or in `.github/technolinator.yml`, "
@@ -271,26 +283,18 @@ public final class StatusReportRenderer {
 
         var result = new StringBuilder();
         for (var failure : shown) {
-            result.append(headingLevel).append(' ').append(code(failure.project()));
-            if (failure.tool() != null && !failure.tool().isBlank()) {
-                result.append(" – probably ").append(code(failure.tool()));
-            }
-            result.append("\n\n");
-            if (failure.location() != null && !failure.location().isBlank()) {
+            result.append(headingLevel).append(' ').append(code(failure.project())).append("\n\n");
+            if (!isBlank(failure.location())) {
                 result.append("**Module:** ").append(code(failure.location())).append("\n\n");
-            }
-            result.append("**What happened:** ").append(failure.summary()).append("\n\n");
-            if (includeLogs && failure.errorLine() != null && !failure.errorLine().isBlank()) {
-                result.append("**Key error:** ").append(code(failure.errorLine())).append("\n\n");
             }
             if (failure.exitCode() != null) {
                 result.append("**Exit code:** ").append(code(String.valueOf(failure.exitCode()))).append("\n\n");
             }
-            if (failure.command() != null && !failure.command().isBlank()) {
+            if (!isBlank(failure.command())) {
                 result.append("**Command:** ").append(code(failure.command())).append("\n\n");
             }
-            if (failure.hint() != null && !failure.hint().isBlank()) {
-                result.append("**How to fix:** ").append(failure.hint()).append("\n\n");
+            if (!failure.notes().isEmpty()) {
+                result.append("**Note:** ").append(String.join(" ", failure.notes())).append("\n\n");
             }
             if (!includeLogs) {
                 result.append("_Logs are not shown for pull requests from forks. They are available in the analysis of the base repository._\n\n");
@@ -298,6 +302,9 @@ public final class StatusReportRenderer {
                 var excerpt = LogExcerpter.condense(failure.excerpt(), perFailure);
                 result.append("<details>\n<summary>Log excerpt</summary>\n\n")
                     .append(fenced(excerpt)).append("\n\n</details>\n\n");
+            }
+            if (includeLogs && !failure.environment().isEmpty() && !isBlank(failure.command())) {
+                result.append(reproduction(report, failure));
             }
         }
         if (failures.size() > shown.size()) {
@@ -308,6 +315,88 @@ public final class StatusReportRenderer {
                 .append("_\n\n");
         }
         return result.toString();
+    }
+
+    /**
+     * How to run the failed command locally, with the very same preparation, command and environment as Technolinator did.
+     * Needs the environment to be masked already. The {@code PATH} is not told, as it's made up of the locations of the tools in the image of Technolinator.
+     */
+    static String reproduction(FailureReport report, FailureReport.ToolFailure failure) {
+        var script = new StringBuilder();
+        var step = 1;
+        script.append("# ").append(step++).append(". a clean checkout of the analysed commit\n");
+        script.append("git clone ").append(shellQuote(cloneUrl(report))).append(" repo && cd repo\n");
+        script.append("git checkout ").append(shellQuote(report.commitSha().orElse(report.branch()))).append('\n');
+        if (!isBlank(failure.location())) {
+            script.append("\n# ").append(step++).append(". the folder which is analysed\n");
+            script.append("cd ").append(shellQuote(failure.location())).append('\n');
+        }
+        var excludes = failure.excludes().stream().filter(StatusReportRenderer::isSafeExclude).toList();
+        if (!excludes.isEmpty()) {
+            script.append("\n# ").append(step++).append(". what Technolinator removes from the analysed folder beforehand\n");
+            script.append("rm -rf -- ").append(excludes.stream().map(StatusReportRenderer::shellQuote).collect(Collectors.joining(" "))).append('\n');
+        }
+        script.append("\n# ").append(step++).append(". the environment of cdxgen, secrets are masked, set your own values where needed\n");
+        var variables = failure.environment().entrySet().stream()
+            .filter(v -> ENV_NAME.matcher(v.getKey()).matches() && !HIDDEN_ENV_NAMES.contains(v.getKey()))
+            .toList();
+        var length = 0;
+        var shown = 0;
+        for (var variable : variables) {
+            var value = variable.getValue();
+            if (value.length() > MAX_ENV_VALUE_LENGTH) {
+                value = value.substring(0, MAX_ENV_VALUE_LENGTH) + " [...]";
+            }
+            var line = "export " + variable.getKey() + "=" + shellQuote(value) + "\n";
+            if (length + line.length() > MAX_ENV_LENGTH) {
+                break;
+            }
+            script.append(line);
+            length += line.length();
+            shown++;
+        }
+        if (shown < variables.size()) {
+            script.append("# ... and ").append(variables.size() - shown).append(" more variables not shown\n");
+        }
+        script.append("\n# ").append(step).append(". cdxgen\n").append(shellCommand(failure.command())).append('\n');
+
+        return "<details>\n<summary>Reproduce locally</summary>\n\n"
+            + "Technolinator runs [cdxgen](https://github.com/CycloneDX/cdxgen) in a clean checkout, with exactly the environment below "
+            + "(plus a `PATH` to the tools it ships, which isn't shown) and nothing else inherited. "
+            + "To see the failure yourself, install cdxgen and the build tools the repository needs, "
+            + "see [the tools Technolinator uses](" + TOOLS_DOCS_URL + "), "
+            + "and do the following, adjusting what depends on your machine (e.g. `HOME`, `JAVA_HOME`):\n\n"
+            + fenced(script.toString().stripTrailing()) + "\n\n</details>\n\n";
+    }
+
+    /**
+     * Excludes stem from the repository configuration, which isn't trusted to name anything outside of the analysed folder.
+     * Technolinator ignores such entries as well.
+     */
+    private static boolean isSafeExclude(String exclude) {
+        var path = exclude == null ? "" : exclude.trim();
+        return !path.isEmpty() && !path.equals(".") && !path.startsWith("/") && !path.startsWith("~")
+            && Arrays.stream(path.split("/")).noneMatch(".."::equals);
+    }
+
+    private static String cloneUrl(FailureReport report) {
+        return isBlank(report.repoHtmlUrl()) ? report.repoFullName() : report.repoHtmlUrl() + ".git";
+    }
+
+    /**
+     * Technolinator splits the command at whitespace and runs it without a shell, so every word is quoted unless it's harmless.
+     */
+    static String shellCommand(String command) {
+        return Arrays.stream(command.trim().split("\\s+"))
+            .map(word -> SHELL_SAFE_WORD.matcher(word).matches() ? word : shellQuote(word))
+            .collect(Collectors.joining(" "));
+    }
+
+    /**
+     * Quotes the value for a POSIX shell, without anything inside being interpreted.
+     */
+    static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     /**
@@ -362,5 +451,9 @@ public final class StatusReportRenderer {
 
     static String shortSha(String sha) {
         return sha.length() > 8 ? sha.substring(0, 8) : sha;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * Maintains the one issue per repository, which shows that the analysis of the default branch fails.
@@ -48,12 +49,27 @@ public class StatusIssueService {
         ISSUES_DISABLED
     }
 
+    /**
+     * @param issueUrl link to the open issue telling about the failure, empty if there is none or it isn't actually written (dry-run)
+     */
+    public record FailureOutcome(Action action, Optional<String> issueUrl) {
+
+        static FailureOutcome of(Action action) {
+            return new FailureOutcome(action, Optional.empty());
+        }
+
+        static FailureOutcome of(Action action, IssueApi api, IssueApi.StatusIssue issue) {
+            var url = api.dryRun() || issue.url() == null || issue.url().isBlank() ? Optional.<String>empty() : Optional.of(issue.url());
+            return new FailureOutcome(action, url);
+        }
+    }
+
     static final Duration ISSUES_DISABLED_MEMORY = Duration.ofHours(6);
 
     private static final int LOCK_STRIPES = 256;
 
-    private interface Operation {
-        Action run() throws IOException;
+    private interface Operation<T> {
+        T run() throws IOException;
     }
 
     private final Clock clock;
@@ -71,35 +87,35 @@ public class StatusIssueService {
     /**
      * Makes sure an open issue tells about the failure.
      */
-    public Action onFailure(IssueApi api, FailureReport report) throws IOException {
-        return synchronizedOn(api, report.repoFullName(), () -> reportFailure(api, report));
+    public FailureOutcome onFailure(IssueApi api, FailureReport report) throws IOException {
+        return synchronizedOn(api, report.repoFullName(), () -> reportFailure(api, report), FailureOutcome::of);
     }
 
     /**
      * Closes the issue of the failure, if there is one.
      */
     public Action onSuccess(IssueApi api, String repo, Optional<String> commitSha, Instant started) throws IOException {
-        return synchronizedOn(api, repo, () -> reportSuccess(api, repo, commitSha, started));
+        return synchronizedOn(api, repo, () -> reportSuccess(api, repo, commitSha, started), action -> action);
     }
 
-    private Action synchronizedOn(IssueApi api, String repo, Operation operation) throws IOException {
+    private <T> T synchronizedOn(IssueApi api, String repo, Operation<T> operation, Function<Action, T> issuesDisabled) throws IOException {
         synchronized (locks.of(repo)) {
             if (skipBecauseIssuesDisabled(api, repo)) {
-                return Action.ISSUES_DISABLED;
+                return issuesDisabled.apply(Action.ISSUES_DISABLED);
             }
             try {
                 return operation.run();
             } catch (IOException e) {
                 if (indicatesDisabledIssues(e)) {
                     rememberIssuesDisabled(repo);
-                    return Action.ISSUES_DISABLED;
+                    return issuesDisabled.apply(Action.ISSUES_DISABLED);
                 }
                 throw e;
             }
         }
     }
 
-    private Action reportFailure(IssueApi api, FailureReport report) throws IOException {
+    private FailureOutcome reportFailure(IssueApi api, FailureReport report) throws IOException {
         var issues = api.findStatusIssues();
         var open = openIssues(issues);
         var owners = CodeOwners.parse(api.readCodeOwners());
@@ -109,7 +125,7 @@ public class StatusIssueService {
             if (closedByPerson.isPresent()) {
                 Log.infof("Status issue #%s of %s was closed manually, not reporting before the next successful analysis",
                     closedByPerson.get().number(), report.repoFullName());
-                return Action.MUTED;
+                return FailureOutcome.of(Action.MUTED);
             }
             var created = api.create(
                 StatusReportRenderer.issueTitle(report.branch()),
@@ -117,7 +133,7 @@ public class StatusIssueService {
                 owners.users()
             );
             logWritten(api, "created", created);
-            return Action.CREATED;
+            return FailureOutcome.of(Action.CREATED, api, created);
         }
 
         var keep = open.getFirst();
@@ -126,7 +142,8 @@ public class StatusIssueService {
         var marker = StatusMarker.parse(keep.body());
         if (marker.map(m -> m.started().isAfter(report.started())).orElse(false)) {
             Log.infof("Status issue #%s of %s already reflects a newer analysis, ignoring this result", keep.number(), report.repoFullName());
-            return Action.OUTDATED;
+            // still the issue telling about the failure of the branch
+            return FailureOutcome.of(Action.OUTDATED, api, keep);
         }
 
         var body = StatusReportRenderer.issueBody(report, keep.createdAt(), owners.teams());
@@ -143,7 +160,7 @@ public class StatusIssueService {
         } else {
             Log.infof("Status issue #%s of %s is up to date", keep.number(), report.repoFullName());
         }
-        return Action.UPDATED;
+        return FailureOutcome.of(Action.UPDATED, api, keep);
     }
 
     private Action reportSuccess(IssueApi api, String repo, Optional<String> commitSha, Instant started) throws IOException {

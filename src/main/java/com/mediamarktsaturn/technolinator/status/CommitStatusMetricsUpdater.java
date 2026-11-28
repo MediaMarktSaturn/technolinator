@@ -3,9 +3,9 @@ package com.mediamarktsaturn.technolinator.status;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackClient;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackProject;
 import com.mediamarktsaturn.technolinator.sbom.ProjectMetrics;
-import com.mediamarktsaturn.technolinator.sbom.RepositoryProjectMatcher;
 import io.quarkiverse.githubapp.GitHubClientProvider;
 import io.quarkus.logging.Log;
+import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.subscription.Cancellable;
@@ -22,11 +22,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Adds the risk score and the number of vulnerabilities per severity, as Dependency-Track calculates them, to the commit status of the
  * default branch, which is written right after its analysis, when Dependency-Track didn't analyse the SBOM yet.
+ * The metrics are the ones of the projects uploaded by the analysis (summed up for multi-module repositories, without their parent project),
+ * so projects of the repository not uploaded by it, like the ones of removed modules or other branches, don't count.
  * <p>
  * Dependency-Track is asked repeatedly, first after {@code initial_delay}, then every time after twice as long as before, but never after more than
  * {@code max_delay}, until its metrics are current, i.e. calculated after the SBOM was processed. No attempts are made after {@code max_age} passed
@@ -37,6 +40,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @ApplicationScoped
 public class CommitStatusMetricsUpdater {
 
+    private static final int PROJECT_CONCURRENCY = 4;
+
     /**
      * The commit status to add the metrics to
      *
@@ -44,8 +49,12 @@ public class CommitStatusMetricsUpdater {
      * @param commitSha   the commit the status belongs to
      * @param targetUrl   where the status links to, as written
      * @param description what the status says, as written
+     * @param projectIds  the Dependency-Track projects uploaded by the analysis, whose metrics are added
      */
-    public record Target(String fullName, String commitSha, String targetUrl, String description) {
+    public record Target(String fullName, String commitSha, String targetUrl, String description, List<String> projectIds) {
+        public Target {
+            projectIds = List.copyOf(projectIds);
+        }
     }
 
     private final GitHubClientProvider clientProvider;
@@ -85,13 +94,21 @@ public class CommitStatusMetricsUpdater {
      */
     public void track(Target target) {
         if (!enabled) {
+            Log.debugf("Not adding the Dependency-Track metrics to the commit status %s of repository %s, as it's disabled", target.commitSha(), target.fullName());
+            return;
+        }
+        if (target.projectIds().isEmpty()) {
+            Log.debugf("Not adding the Dependency-Track metrics to the commit status %s of repository %s, as no project was uploaded", target.commitSha(), target.fullName());
             return;
         }
         var tracking = new Tracking(target, clock.instant());
         var previous = tracked.put(tracking.key, tracking);
         if (previous != null) {
+            Log.infof("Replacing the pending attempts to add the Dependency-Track metrics to the commit status %s of repository %s", previous.target.commitSha(), target.fullName());
             previous.cancel();
         }
+        Log.infof("Will add the Dependency-Track metrics to the commit status %s of repository %s, first attempt in %s",
+            target.commitSha(), target.fullName(), Backoff.delay(0, initialDelay, maxDelay));
         scheduleAttempt(tracking, 0);
     }
 
@@ -112,7 +129,7 @@ public class CommitStatusMetricsUpdater {
         }
         tracking.pending = Uni.createFrom().voidItem()
             .onItem().delayIt().by(delay)
-            .chain(() -> attempt(tracking))
+            .chain(() -> attempt(tracking, attempt + 1))
             .onFailure().recoverWithItem(failure -> {
                 Log.warnf(failure, "Could not add the Dependency-Track metrics to the commit status %s of repository %s, will try again",
                     tracking.target.commitSha(), tracking.target.fullName());
@@ -134,29 +151,36 @@ public class CommitStatusMetricsUpdater {
     /**
      * @return true if there is nothing left to do, because the status was updated or is obsolete
      */
-    private Uni<Boolean> attempt(Tracking tracking) {
+    private Uni<Boolean> attempt(Tracking tracking, int attemptNumber) {
         if (tracking.cancelled) {
             return Uni.createFrom().item(true);
         }
         var target = tracking.target;
-        return Uni.createFrom().item(Unchecked.supplier(() -> repository(target.fullName())))
-            .runSubscriptionOn(Infrastructure.getDefaultWorkerPool())
-            .chain(repository -> projectsOf(repository)
-                .chain(dtrackClient::getCurrentMetrics)
-                .chain(metrics -> {
-                    if (metrics.isEmpty()) {
-                        Log.debugf("Dependency-Track metrics for repository %s are not current yet", target.fullName());
-                        return Uni.createFrom().item(false);
-                    }
-                    return Uni.createFrom().item(Unchecked.supplier(() -> {
-                            if (tracking.cancelled) {
+        return projectsOf(target)
+            .chain(projects -> {
+                if (projects.size() < target.projectIds().size()) {
+                    // the metrics of the remaining ones would tell only part of the story
+                    Log.warnf("Attempt %d to add the Dependency-Track metrics to the commit status %s of repository %s: %d of the %d uploaded project(s) %s don't exist anymore or are archived, giving up",
+                        attemptNumber, target.commitSha(), target.fullName(), target.projectIds().size() - projects.size(), target.projectIds().size(), target.projectIds());
+                    return Uni.createFrom().item(true);
+                }
+                return dtrackClient.getCurrentMetrics(projects)
+                    .chain(metrics -> {
+                        if (metrics.isEmpty()) {
+                            Log.infof("Attempt %d to add the Dependency-Track metrics to the commit status %s of repository %s: metrics of its %d uploaded project(s) are not current yet",
+                                attemptNumber, target.commitSha(), target.fullName(), projects.size());
+                            return Uni.createFrom().item(false);
+                        }
+                        return Uni.createFrom().item(Unchecked.supplier(() -> {
+                                if (tracking.cancelled) {
+                                    return true;
+                                }
+                                update(repository(target.fullName()), target, metrics.get());
                                 return true;
-                            }
-                            update(repository, target, metrics.get());
-                            return true;
-                        }))
-                        .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
-                }));
+                            }))
+                            .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+                    });
+            });
     }
 
     private GHRepository repository(String fullName) throws java.io.IOException {
@@ -166,28 +190,18 @@ public class CommitStatusMetricsUpdater {
         return clientProvider.getInstallationClient(installation.getId()).getRepository(fullName);
     }
 
-    private Uni<List<DependencyTrackProject>> projectsOf(GHRepository repository) {
-        var name = repository.getName();
-        var vcsUrl = repository.getGitTransportUrl();
-        var websiteUrl = repository.getHtmlUrl().toString();
-        var defaultBranch = repository.getDefaultBranch();
-        return dtrackClient.searchProjects(name)
-            .map(candidates -> RepositoryProjectMatcher.select(candidates, name, vcsUrl, websiteUrl).stream()
-                .filter(DependencyTrackProject::active)
-                .toList())
-            .map(projects -> ofDefaultBranch(projects, defaultBranch));
-    }
-
     /**
-     * The status tells about the default branch, so the versions of other branches (see the analysis of branches) don't count.
-     * If there are none of the default branch (or it isn't known), all projects count.
+     * The uploaded projects, as far as they still exist and are active. Fails if any of them can't be fetched, e.g. for lack of access.
      */
-    private static List<DependencyTrackProject> ofDefaultBranch(List<DependencyTrackProject> projects, String defaultBranch) {
-        if (defaultBranch == null) {
-            return projects;
-        }
-        var ofDefaultBranch = projects.stream().filter(project -> defaultBranch.equals(project.version())).toList();
-        return ofDefaultBranch.isEmpty() ? projects : ofDefaultBranch;
+    private Uni<List<DependencyTrackProject>> projectsOf(Target target) {
+        return Multi.createFrom().iterable(target.projectIds())
+            .onItem().transformToUni(dtrackClient::getProject)
+            .merge(PROJECT_CONCURRENCY)
+            .collect().asList()
+            .map(projects -> projects.stream()
+                .flatMap(Optional::stream)
+                .filter(DependencyTrackProject::active)
+                .toList());
     }
 
     private void update(GHRepository repository, Target target, ProjectMetrics metrics) throws java.io.IOException {

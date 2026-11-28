@@ -138,12 +138,14 @@ public class AnalysisProcessHandler {
         }
     }
 
-    public Uni<Result<Project>> onPush(PushEvent event, Command.Metadata metadata) {
+    /**
+     * @return the outcome of the analysis, telling about the status issue if the analysis of the default branch failed
+     */
+    public Uni<AnalysisOutcome> onPush(PushEvent event, Command.Metadata metadata) {
         var taskKey = metadata.uniqueId();
         TASKS.putIfAbsent(taskKey, Instant.now());
         // deferred, so that a failure while setting up the analysis can't leave the task registered forever
         return Uni.createFrom().deferred(() -> handleAnalysis(event, metadata, pushFetchLicenses))
-            .map(AnalysisOutcome::project)
             .onTermination().invoke(() -> TASKS.remove(taskKey));
     }
 
@@ -203,8 +205,8 @@ public class AnalysisProcessHandler {
                 return handlePullRequests(event, sbomResults, reports, metadata, started, checkoutFailed)
                     .chain(() -> handleVulnerabilities(event, sbomResults, reports, metadata))
                     .chain(vulnerabilities -> handleDependencyTrack(event, addBackstageManifestTags(repoDetails, result.getItem2()), sbomResults, metadata)
-                        .call(uploadResult -> reportDefaultBranchAnalysis(event, metadata, started, sbomResults, checkoutFailed, uploadResult))
-                        .map(uploadResult -> new AnalysisOutcome(uploadResult, vulnerabilities)))
+                        .chain(uploadResult -> reportDefaultBranchAnalysis(event, metadata, started, sbomResults, checkoutFailed, uploadResult)
+                            .map(statusIssueUrl -> new AnalysisOutcome(uploadResult, vulnerabilities, statusIssueUrl))))
                     .onTermination().invoke(() -> {
                         // there is nothing to clean up if the checkout failed
                         if (result.getItem2() != null) {
@@ -286,12 +288,14 @@ public class AnalysisProcessHandler {
 
     /**
      * Tells the status issue of the repository how the analysis of its default branch went.
+     *
+     * @return the link to the status issue telling about the failure of the analysis, empty if there is none
      */
-    Uni<Void> reportDefaultBranchAnalysis(Event event, Command.Metadata metadata, Instant started,
-                                          List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, boolean checkoutFailed,
-                                          Result<Project> uploadResult) {
+    Uni<Optional<String>> reportDefaultBranchAnalysis(Event event, Command.Metadata metadata, Instant started,
+                                                      List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, boolean checkoutFailed,
+                                                      Result<Project> uploadResult) {
         if (!(event instanceof PushEvent) || !event.isDefaultBranch()) {
-            return Uni.createFrom().voidItem();
+            return Uni.createFrom().item(Optional.empty());
         }
         var ctx = new FailureReporter.Context(event.repository(), metadata, started, event.config());
         return failureReporter.onDefaultBranchAnalysis(ctx, sbomResults, checkoutFailed, uploadResult);
@@ -496,7 +500,8 @@ public class AnalysisProcessHandler {
                     } else if (projects.size() == 1) {
                         return Result.success(projects.get(0));
                     } else {
-                        return Result.success(Project.list(buildDTrackProjectSearchUrl(repoDetails.name())));
+                        var projectIds = projects.stream().map(p -> ((Project.Available) p).projectId()).toList();
+                        return Result.success(Project.list(buildDTrackProjectSearchUrl(repoDetails.name()), projectIds));
                     }
                 }));
     }

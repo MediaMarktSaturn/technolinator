@@ -28,6 +28,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Tells the owners of a repository that the analysis of it fails: in a status issue for the default branch,
@@ -276,6 +279,9 @@ public class FailureReporter {
         String command = "";
         Integer exitCode = null;
         var excerpt = "";
+        List<String> notes = List.of();
+        SortedMap<String, String> environment = null;
+        List<String> excludes = null;
         if (cause instanceof ProcessFailedException process) {
             if (process.projectName() != null && !process.projectName().isBlank()) {
                 project = process.projectName();
@@ -287,11 +293,17 @@ public class FailureReporter {
             exitCode = process.exitCode();
             var lines = LogExcerpter.cleanLines(process.outputLines(), redactor::redactLines);
             excerpt = LogExcerpter.excerpt(lines, StatusReportRenderer.MAX_EXCERPT_LENGTH);
+            notes = process.notes();
+            // only the one of cdxgen is of interest, the one of the prepare script is made up for it
+            if (!CdxgenClient.PREPARE_COMMAND.equals(process.command())) {
+                environment = redactor.maskEnvironment(process.environment());
+                excludes = process.excludes();
+            }
         }
-        return new FailureReport.ToolFailure(
-            project, c.tool(), command, exitCode,
-            c.summary(), redactor.redact(c.errorLine()), c.hint(), excerpt, c.errorHash(), c.kind(), location
-        );
+        if (!c.note().isBlank()) {
+            notes = Stream.concat(Stream.of(c.note()), notes.stream()).toList();
+        }
+        return new FailureReport.ToolFailure(project, command, exitCode, notes, excerpt, c.errorHash(), c.kind(), location, environment, excludes);
     }
 
     private static FailureReport buildReport(Context ctx, List<FailureReport.ToolFailure> failures, FailureReport.Scope scope) {
@@ -335,8 +347,10 @@ public class FailureReporter {
 
     /**
      * Reports the result of the analysis of the default branch to the status issue.
+     *
+     * @return the link to the status issue telling about the failure of the analysis, empty if there is none
      */
-    public Uni<Void> onDefaultBranchAnalysis(
+    public Uni<Optional<String>> onDefaultBranchAnalysis(
         Context ctx,
         List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults,
         boolean checkoutFailed,
@@ -347,17 +361,19 @@ public class FailureReporter {
 
     /**
      * Reports that the analysis of the default branch did not finish in time.
+     *
+     * @return the link to the status issue telling about the timeout, empty if there is none
      */
-    public Uni<Void> onDefaultBranchTimeout(Context ctx) {
+    public Uni<Optional<String>> onDefaultBranchTimeout(Context ctx) {
         return onWorkerPool(ctx, () -> reportToIssue(ctx, evaluateTimeout(ctx)));
     }
 
-    private void reportToIssue(Context ctx, Evaluation evaluation) {
+    private Optional<String> reportToIssue(Context ctx, Evaluation evaluation) {
         if (!isActive(ctx.repo()) || !ctx.config().map(TechnolinatorConfig::reporting).map(TechnolinatorConfig.ReportingConfig::issues).orElse(true)) {
-            return;
+            return Optional.empty();
         }
         if (evaluation.verdict() == Verdict.INCONCLUSIVE) {
-            return;
+            return Optional.empty();
         }
         var repoName = ctx.metadata().repoFullName();
         try {
@@ -366,15 +382,18 @@ public class FailureReporter {
                 api = new DryRunIssueApi(api, repoName);
             }
             final var issueApi = api;
-            var action = switch (evaluation.verdict()) {
-                case FAILED -> withRetry(() -> issueService.onFailure(issueApi, evaluation.report()));
-                default -> withRetry(() -> issueService.onSuccess(issueApi, repoName, ctx.metadata().commitSha(), ctx.started()));
-            };
+            if (evaluation.verdict() == Verdict.FAILED) {
+                var outcome = withRetry(() -> issueService.onFailure(issueApi, evaluation.report()));
+                countAction("issue", outcome.action().name());
+                return outcome.issueUrl();
+            }
+            var action = withRetry(() -> issueService.onSuccess(issueApi, repoName, ctx.metadata().commitSha(), ctx.started()));
             countAction("issue", action.name());
         } catch (IOException | RuntimeException e) {
             countError("issue");
             Log.warnf(e, "Could not report the status of repo %s to its status issue", repoName);
         }
+        return Optional.empty();
     }
 
     // ---- pull-request: status comment ----
@@ -432,7 +451,8 @@ public class FailureReporter {
                 // the vulnerability report of the previous analysis stays in the comment, it is not touched without a new one
                 updatePullRequest(ctx, pullRequest, evaluation, null);
             }
-        });
+            return Optional.empty();
+        }).replaceWithVoid();
     }
 
     IssueApi issueApi(GHRepository repo) {
@@ -476,19 +496,19 @@ public class FailureReporter {
         return ctx.metadata().repoFullName() + "#" + ctx.branch();
     }
 
-    private Uni<Void> onWorkerPool(Context ctx, Runnable action) {
-        return Uni.createFrom().<Void>item(() -> {
+    private Uni<Optional<String>> onWorkerPool(Context ctx, Supplier<Optional<String>> action) {
+        return Uni.createFrom().item(() -> {
                 ctx.metadata().writeToMDC();
                 try {
-                    action.run();
+                    return action.get();
                 } catch (RuntimeException e) {
                     countError("unexpected");
                     Log.warnf(e, "Failure reporting failed");
+                    return Optional.<String>empty();
                 }
-                return null;
             })
             .runSubscriptionOn(Infrastructure.getDefaultWorkerPool())
-            .onFailure().recoverWithNull();
+            .onFailure().recoverWithItem(Optional.empty());
     }
 
     private interface IoSupplier<T> {

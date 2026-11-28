@@ -27,6 +27,7 @@ It's built using [![](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2
   * [Runtime configuration](docs/Runtime_Config.md): all parameters of the application and its observability
   * [Analysis](docs/Analysis.md): trigger an analysis manually and how failed analyses are reported to the repositories
   * [Deployment configuration](docs/Deployment_Config.md): Helm release and ingress examples for running it on Kubernetes
+  * [Dependency-Track access](docs/Dependency-Track_Access.md): API key, team permissions and what each of them is needed for
   * [Housekeeping](docs/Housekeeping.md): automatic and manual cleanup of Dependency-Track projects
   * [Adopting to your needs](docs/Adoption.md): derived container images for private artifact repositories and other customization
 * Maintaining Technolinator

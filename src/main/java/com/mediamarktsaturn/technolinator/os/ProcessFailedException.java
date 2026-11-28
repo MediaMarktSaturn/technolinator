@@ -2,6 +2,7 @@ package com.mediamarktsaturn.technolinator.os;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A process exited with a non-zero status. Carries the combined stdout/stderr output, so that
@@ -17,6 +18,8 @@ public class ProcessFailedException extends Exception {
     private final String projectName;
     private final String location;
     private final List<String> notes;
+    private final Map<String, String> environment;
+    private final List<String> excludes;
 
     public ProcessFailedException(String command, Integer exitCode, List<String> outputLines) {
         this(command, exitCode, outputLines, null);
@@ -27,10 +30,11 @@ public class ProcessFailedException extends Exception {
     }
 
     public ProcessFailedException(String command, Integer exitCode, List<String> outputLines, String projectName, String location) {
-        this(command, exitCode, outputLines, projectName, location, List.of());
+        this(command, exitCode, outputLines, projectName, location, List.of(), Map.of(), List.of());
     }
 
-    private ProcessFailedException(String command, Integer exitCode, List<String> outputLines, String projectName, String location, List<String> notes) {
+    private ProcessFailedException(String command, Integer exitCode, List<String> outputLines, String projectName, String location,
+                                   List<String> notes, Map<String, String> environment, List<String> excludes) {
         super(command + " exited with " + exitCode);
         this.command = command;
         this.exitCode = exitCode;
@@ -38,6 +42,8 @@ public class ProcessFailedException extends Exception {
         this.projectName = projectName;
         this.location = location;
         this.notes = List.copyOf(notes);
+        this.environment = Map.copyOf(environment);
+        this.excludes = List.copyOf(excludes);
     }
 
     public String command() {
@@ -76,24 +82,47 @@ public class ProcessFailedException extends Exception {
         return notes;
     }
 
+    /**
+     * @return the complete environment the failed command ran with, <b>including secrets</b>; empty if unknown.
+     * Must be masked before it's shown anywhere.
+     */
+    public Map<String, String> environment() {
+        return environment;
+    }
+
+    /**
+     * @return the files and folders removed from the analysed folder before the command ran, relative to it; empty if unknown
+     */
+    public List<String> excludes() {
+        return excludes;
+    }
+
     public ProcessFailedException withProjectName(String projectName) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
     }
 
     public ProcessFailedException withProject(String projectName, String location) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
     }
 
     public ProcessFailedException withNote(String note) {
         var all = new ArrayList<>(notes);
         all.add(note);
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, all);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, all, environment, excludes);
+    }
+
+    /**
+     * @param environment the complete environment the command ran with
+     * @param excludes    what was removed from the analysed folder beforehand
+     */
+    public ProcessFailedException withReproduction(Map<String, String> environment, List<String> excludes) {
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
     }
 
     /**
      * @return the same failure, but attributed to another command
      */
     public ProcessFailedException withCommand(String command) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
     }
 }

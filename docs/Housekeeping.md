@@ -318,6 +318,7 @@ Adds the Dependency-Track **risk score** and the **number of vulnerabilities per
 After an analysis of the default branch, Technolinator does so on its own, as soon as Dependency-Track has the metrics, see [Commit status](Analysis.md#default-branch). That doesn't survive a restart of Technolinator, and doesn't see metrics changing later on (e.g. vulnerabilities published afterwards), which is what this action is for.
 It applies to units with an `ACTIVE` repository and projects, and runs last.
 Only the versions of the default branch count, if there are any: the versions of [other branches](Analysis.md#branches) don't tell about its head.
+As the action doesn't know which projects the last analysis uploaded, it uses all active projects of the repository, in contrast to the update after an analysis. So projects not uploaded anymore (e.g. of [removed modules](#rule-archive-removed-modules) not archived) count here as well.
 
 | Environment variable                                       | Default | Description                                                                                    |
 |------------------------------------------------------------|---------|------------------------------------------------------------------------------------------------|

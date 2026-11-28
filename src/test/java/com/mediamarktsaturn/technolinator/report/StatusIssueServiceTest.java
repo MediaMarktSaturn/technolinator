@@ -26,7 +26,7 @@ class StatusIssueServiceTest {
 
     @Test
     void failureCreatesTheIssue() throws IOException {
-        var action = cut.onFailure(api, report(T0, "boom"));
+        var action = cut.onFailure(api, report(T0, "boom")).action();
 
         assertThat(action).isEqualTo(Action.CREATED);
         assertThat(api.issues).hasSize(1);
@@ -38,10 +38,24 @@ class StatusIssueServiceTest {
     }
 
     @Test
+    void failureTellsTheIssue() throws IOException {
+        var created = cut.onFailure(api, report(T0, "boom"));
+        var updated = cut.onFailure(api, report(T0.plusSeconds(600), "boom"));
+        var outdated = cut.onFailure(api, report(T0, "older"));
+
+        assertThat(created.issueUrl()).contains("https://github.com/fake/repo/issues/1");
+        assertThat(updated.issueUrl()).contains("https://github.com/fake/repo/issues/1");
+        assertThat(outdated.issueUrl()).contains("https://github.com/fake/repo/issues/1");
+
+        api.closeByPerson(1);
+        assertThat(cut.onFailure(api, report(T0.plusSeconds(1200), "boom")).issueUrl()).isEmpty();
+    }
+
+    @Test
     void repeatedFailureUpdatesTheSameIssue() throws IOException {
         cut.onFailure(api, report(T0, "boom"));
 
-        var action = cut.onFailure(api, report(T0.plusSeconds(600), "boom"));
+        var action = cut.onFailure(api, report(T0.plusSeconds(600), "boom")).action();
 
         assertThat(action).isEqualTo(Action.UPDATED);
         assertThat(api.issues).hasSize(1);
@@ -90,7 +104,7 @@ class StatusIssueServiceTest {
         assertThat(first.body).contains("Resolved on");
         assertThat(StatusMarker.parse(first.body)).hasValueSatisfying(m -> assertThat(m.state()).isEqualTo(StatusMarker.State.RESOLVED));
 
-        var next = cut.onFailure(api, report(T0.plusSeconds(120), "boom again"));
+        var next = cut.onFailure(api, report(T0.plusSeconds(120), "boom again")).action();
 
         assertThat(next).isEqualTo(Action.CREATED);
         assertThat(api.issues).hasSize(2);
@@ -110,7 +124,7 @@ class StatusIssueServiceTest {
         cut.onFailure(api, report(T0, "boom"));
         api.closeByPerson(1);
 
-        var muted = cut.onFailure(api, report(T0.plusSeconds(60), "boom"));
+        var muted = cut.onFailure(api, report(T0.plusSeconds(60), "boom")).action();
 
         assertThat(muted).isEqualTo(Action.MUTED);
         assertThat(api.issues).hasSize(1);
@@ -121,7 +135,7 @@ class StatusIssueServiceTest {
         assertThat(unmuted).isEqualTo(Action.UNMUTED);
         assertThat(StatusMarker.parse(api.get(1).body)).hasValueSatisfying(m -> assertThat(m.state()).isEqualTo(StatusMarker.State.RESOLVED));
 
-        var next = cut.onFailure(api, report(T0.plusSeconds(180), "boom"));
+        var next = cut.onFailure(api, report(T0.plusSeconds(180), "boom")).action();
 
         assertThat(next).isEqualTo(Action.CREATED);
         assertThat(api.openCount()).isEqualTo(1);
@@ -145,7 +159,7 @@ class StatusIssueServiceTest {
         api.create("b", StatusReportRenderer.issueBody(report(T0, "boom"), T0, java.util.List.of()), java.util.List.of());
         api.writes.clear();
 
-        var action = cut.onFailure(api, report(T0.plusSeconds(60), "boom"));
+        var action = cut.onFailure(api, report(T0.plusSeconds(60), "boom")).action();
 
         assertThat(action).isEqualTo(Action.UPDATED);
         assertThat(api.get(1).open).isTrue();
@@ -172,7 +186,7 @@ class StatusIssueServiceTest {
         cut.onFailure(api, report(T0.plusSeconds(600), "newer"));
         api.writes.clear();
 
-        assertThat(cut.onFailure(api, report(T0, "older"))).isEqualTo(Action.OUTDATED);
+        assertThat(cut.onFailure(api, report(T0, "older")).action()).isEqualTo(Action.OUTDATED);
         assertThat(cut.onSuccess(api, REPO, Optional.empty(), T0)).isEqualTo(Action.OUTDATED);
 
         assertThat(api.writes).isEmpty();
@@ -183,7 +197,7 @@ class StatusIssueServiceTest {
     void issuesDisabledInRepositorySettingsSkipsEverything() throws IOException {
         api.issuesEnabled = false;
 
-        assertThat(cut.onFailure(api, report(T0, "boom"))).isEqualTo(Action.ISSUES_DISABLED);
+        assertThat(cut.onFailure(api, report(T0, "boom")).action()).isEqualTo(Action.ISSUES_DISABLED);
         assertThat(cut.onSuccess(api, REPO, Optional.empty(), T0)).isEqualTo(Action.ISSUES_DISABLED);
 
         assertThat(api.issues).isEmpty();
@@ -194,16 +208,16 @@ class StatusIssueServiceTest {
     void issuesDisabledDetectedByGitHubError() throws IOException {
         api.failNextWrite = new HttpException("Issues are disabled for this repo", 410, "Gone", "https://api.github.com/repos/acme/shop/issues");
 
-        assertThat(cut.onFailure(api, report(T0, "boom"))).isEqualTo(Action.ISSUES_DISABLED);
+        assertThat(cut.onFailure(api, report(T0, "boom")).action()).isEqualTo(Action.ISSUES_DISABLED);
 
         // remembered, so no further requests are made for a while
         api.writes.clear();
-        assertThat(cut.onFailure(api, report(T0, "boom"))).isEqualTo(Action.ISSUES_DISABLED);
+        assertThat(cut.onFailure(api, report(T0, "boom")).action()).isEqualTo(Action.ISSUES_DISABLED);
         assertThat(api.issues).isEmpty();
 
         // and tried again later
         clock.advance(StatusIssueService.ISSUES_DISABLED_MEMORY.plusMinutes(1));
-        assertThat(cut.onFailure(api, report(T0, "boom"))).isEqualTo(Action.CREATED);
+        assertThat(cut.onFailure(api, report(T0, "boom")).action()).isEqualTo(Action.CREATED);
     }
 
     @Test
@@ -218,7 +232,8 @@ class StatusIssueServiceTest {
     void dryRunDoesNotWrite() throws IOException {
         var dryRun = new DryRunIssueApi(api, REPO);
 
-        assertThat(cut.onFailure(dryRun, report(T0, "boom"))).isEqualTo(Action.CREATED);
+        assertThat(cut.onFailure(dryRun, report(T0, "boom")).action()).isEqualTo(Action.CREATED);
+        assertThat(cut.onFailure(dryRun, report(T0, "boom")).issueUrl()).isEmpty();
 
         assertThat(api.issues).isEmpty();
         assertThat(api.writes).isEmpty();

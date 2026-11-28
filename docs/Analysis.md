@@ -53,9 +53,9 @@ Writing commit statuses can be switched off with `APP_COMMIT_STATUS_WRITE_ENABLE
 
 ### Default branch
 
-The status of the head commit tells about the SBOM only: `success` (*SBOM available*, linking to its Dependency-Track project, or to the search for the projects of the repository, if there are several; *no SBOM available* if there is nothing to analyse) or `error` if the analysis failed or timed out. A `pending` status (*SBOM creation running*) is written before, if `APP_USE_PENDING_COMMIT_STATUS` is set.
+The status of the head commit tells about the SBOM only: `success` (*SBOM available*, linking to its Dependency-Track project, or to the search for the projects of the repository, if there are several; *no SBOM available* if there is nothing to analyse) or `error` if the analysis failed or timed out. The status of a failed analysis links to the [status issue](#failure-reporting) telling about the failure, if there is one. A `pending` status (*SBOM creation running*) is written before, if `APP_USE_PENDING_COMMIT_STATUS` is set.
 
-Dependency-Track analyses the SBOM after it was uploaded, so it doesn't know the vulnerabilities by then. Therefore Technolinator asks it for the metrics of the repository's projects in the background after a successful analysis, and writes the status again once they are there, adding the **risk score** and the **number of vulnerabilities per severity**, as Dependency-Track calculated them:
+Dependency-Track analyses the SBOM after it was uploaded, so it doesn't know the vulnerabilities by then. Therefore Technolinator asks it for the metrics of the projects uploaded by the analysis in the background after a successful analysis, and writes the status again once they are there, adding the **risk score** and the **number of vulnerabilities per severity**, as Dependency-Track calculated them (summed up over the modules of multi-module repositories; their parent project has no SBOM of its own and doesn't count):
 
 ```
 SBOM available, risk score 42, vulnerabilities: 1 critical, 2 high, 3 medium, 4 low
@@ -64,7 +64,8 @@ SBOM available, risk score 42, vulnerabilities: 1 critical, 2 high, 3 medium, 4 
 The state stays `success`: Dependency-Track's findings don't fail the status of the default branch.
 
 * The first attempt is made after 5 minutes (`APP_COMMIT_STATUS_DTRACK_METRICS_INITIAL_DELAY`), every further one after twice the time of the one before, but never later than after 4 hours (`..._MAX_DELAY`): 5, 10, 20, 40, 80, 160, 240, 240, ... minutes. After 24 hours (`..._MAX_AGE`) the attempts end.
-* The metrics are used as soon as Dependency-Track calculated them after it processed the last BOM of every project of the repository, which is when it has analysed the vulnerabilities of the new SBOM (or any time later, if its metrics were refreshed meanwhile).
+* The metrics are used as soon as Dependency-Track calculated them after it processed the last BOM of every uploaded project, which is when it has analysed the vulnerabilities of the new SBOM (or any time later, if its metrics were refreshed meanwhile).
+* Other projects of the repository don't count, e.g. ones of modules that don't exist anymore, or versions of other branches. If one of the uploaded projects is deleted or archived meanwhile, the attempts end without updating the status.
 * A newer analysis of the repository replaces the attempts of the one before. The attempts are kept in memory only, so they end with a restart of Technolinator. The [housekeeping](Housekeeping.md#action-update-commit-status) catches up on those, and on metrics changed since.
 * They can be switched off with `APP_COMMIT_STATUS_DTRACK_METRICS_ENABLED=false`.
 
@@ -94,6 +95,16 @@ If the analysis of a pull-request finds vulnerabilities at or above the same thr
 
 The vulnerabilities are those the analyzer of `APP_PULL_REQUESTS_ANALYZER` (`depscan` by default) publishes, so they are the ones shown in the pull-request comment; Dependency-Track may know more or other ones. They are counted per severity (critical, high, medium, low), findings without a severity (*unspecified*) never reach the threshold. For that, the report templates (`depscan.j2`, `grype.tmpl`) state the numbers in an invisible comment at the start of the report of each project, `<!-- technolinator-severities critical=1 high=2 medium=3 low=4 unspecified=5 -->`. **Custom templates need to do so as well**, otherwise the vulnerability status is *unknown* as soon as there are findings.
 
+## Tools
+
+Technolinator itself creates no SBOMs, it runs other tools on a checkout of the repository. Getting to know them helps to understand why an analysis fails:
+
+* **[cdxgen](https://github.com/CycloneDX/cdxgen)** creates the SBOM. It detects the languages and build systems of the repository and, for most of them, runs the build tool of the repository itself to get the dependencies: Maven (`mvn`), Gradle (`gradle`, or the wrapper if the repository has one), `npm`/`yarn`/`pnpm`, `go`, `pip`, `cargo`, `dotnet`, Flutter/`pub`, ... That is why a failing analysis is nearly always a failing build of the repository, and why the log of a failure is the output of those tools, relayed by cdxgen. Technolinator runs `cdxgen --spec-version 1.7 -o sbom.json ...` in the analysed folder of the checkout, the options follow the [repository config](Repository_Config.md) (`analysis`, `jdk`, `maven`, `gradle`, `env`, ...). The [environment](#environment-of-cdxgen) is limited, and there are no credentials for private package repositories unless the repository config or the operator provide them.
+* **Build tools and SDKs** are those of the container image, see its [Dockerfile](../src/main/docker/Dockerfile): several JDKs (selectable by `jdk.version`), Maven, Gradle, sbt, Node.js with npm and yarn, Go, Python, PHP with Composer, Ruby and, in the `fat-` images, further ones like Swift. Repositories needing others can use a [derived image](Adoption.md).
+* **[sbomqs](https://github.com/interlynk-io/sbomqs)** rates the quality of the SBOM, **[depscan](https://github.com/owasp-dep-scan/dep-scan)** (or alternatively **[grype](https://github.com/anchore/grype)**) creates the vulnerability reports of pull-requests. [Dependency-Track](https://dependencytrack.org/) receives the SBOMs.
+
+The versions of the tools are defined in the [workflow](../.github/workflows/ci.yml) and the [Dockerfile](../src/main/docker/Dockerfile) of the release. To run cdxgen on your machine like Technolinator does, install it (and the build tools of your project) as described in [Contribution](Contribution.md#installing-the-required-tools); failure reports contain the exact steps to reproduce a failure, see [Failure reporting](#failure-reporting).
+
 ## Environment of cdxgen
 
 cdxgen and the build tools it starts (Maven, Gradle, npm, ...) run on the code of the analysed repository, so they don't get Technolinators whole environment: secrets like the GitHub app key or the Dependency-Track api key are not handed down.
@@ -112,13 +123,14 @@ The `prepare` script of a repository (see [repository config](Repository_Config.
 
 If an analysis fails for a reason the repository owners can act on (e.g. a broken build the SBOM generator can't cope with, an unresolvable dependency, a repeated timeout), Technolinator tells them on GitHub:
 
-* **Default branch:** a single issue labelled `technolinator` acts as status dashboard. Its description contains the failing tool, a summary and the (secret-redacted) tool log, e.g. of cdxgen.
+* **Default branch:** a single issue labelled `technolinator` acts as status dashboard. Its description contains the failing command, its exit code, the (secret-redacted) tool log, e.g. of cdxgen, and a *Reproduce locally* section: how to make a clean checkout of the analysed commit, which files Technolinator removes beforehand (`analysis.excludes` of the repository config, the `.github` folder and wrapper scripts, depending on the settings of the instance), which environment to set (exactly the one cdxgen ran with, the values of secrets masked as `***`, `PATH` left out as it only locates the [tools](#tools) of the container) and the exact cdxgen command to run. The log is shown as it is, Technolinator doesn't try to interpret it.
   * Only one status issue is open per repository. While the analysis keeps failing, the issue is updated instead of creating new ones.
   * Once the analysis of the default branch succeeds again, the issue is commented and closed. The next failure creates a new issue.
   * Closing the issue manually **mutes** the reporting for the repository until the next successful analysis of the default branch.
   * The issue is assigned to the users listed in the repository's `CODEOWNERS` (individual users only, teams can't be assigned).
   * Repositories with disabled issues are skipped.
-* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Logs are omitted for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set.
+  * The commit status of the failed analysis links to the issue (*Details*).
+* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Pull-request comments contain the same, but neither the log nor the instructions to reproduce are shown for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set.
 
 Repositories analysed as several projects (see `projects` in the [repository config](Repository_Config.md)) fail partially: the report names each failing project and its folder (`Module`), and states how many of the projects were analysed successfully. Only the failing projects are affected and shown in detail.
 

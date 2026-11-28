@@ -350,7 +350,12 @@ public class CdxgenClient {
 
     static Uni<ProcessHandler.ProcessResult> generateSbom(SbomCreationCommand cmd, Command.Metadata metadata, Map<String, String> env) {
         metadata.writeToMDC();
-        return ProcessHandler.runIsolated(cmd.commandLine, cmd.repoDir(), env);
+        return ProcessHandler.runIsolated(cmd.commandLine, cmd.repoDir(), env)
+            // what is needed to run the very same command again, e.g. to find out why it fails
+            .map(result -> result instanceof ProcessHandler.ProcessResult.Failure(var lines, var exitCode, var cause)
+                && cause instanceof ProcessFailedException pfe
+                ? new ProcessHandler.ProcessResult.Failure(lines, exitCode, pfe.withReproduction(env, cmd.excludeFiles()))
+                : result);
     }
 
     /**

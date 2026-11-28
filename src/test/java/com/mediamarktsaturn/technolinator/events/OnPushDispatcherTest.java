@@ -6,6 +6,7 @@ import com.mediamarktsaturn.technolinator.Result;
 import com.mediamarktsaturn.technolinator.TestUtil;
 import com.mediamarktsaturn.technolinator.git.BranchAnalysisConfig;
 import com.mediamarktsaturn.technolinator.git.TechnolinatorConfig;
+import com.mediamarktsaturn.technolinator.handler.AnalysisOutcome;
 import com.mediamarktsaturn.technolinator.handler.AnalysisProcessHandler;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackClientHttpException;
 import com.mediamarktsaturn.technolinator.sbom.Project;
@@ -73,7 +74,7 @@ class OnPushDispatcherTest {
     void testConfigProjectName() throws IOException {
         // Given
         var config = ConfigBuilder.create().project(new TechnolinatorConfig.ProjectConfig("overriddenName")).build();
-        Mockito.when(handler.onPush(any(), any())).thenReturn(Uni.createFrom().item(Result.success(Project.none())));
+        Mockito.when(handler.onPush(any(), any())).thenReturn(Uni.createFrom().item(AnalysisOutcome.withoutVulnerabilities(Result.success(Project.none()))));
 
         // When
         GitHubAppTesting.given()
@@ -191,6 +192,35 @@ class OnPushDispatcherTest {
     }
 
     @Test
+    void testFailedAnalysisLinksTheStatusIssue() {
+        OnPushDispatcher onPushDispatcher = Mockito.spy(OnPushDispatcher.class);
+        Mockito.doReturn(Uni.createFrom().item(GHCommitStatus::new)).when(onPushDispatcher).createGHCommitStatus(any(), any(), any(), any(), any(), any());
+        Result.Failure<Project> failure = new Result.Failure<>(new IllegalStateException("cdxgen failed"));
+        Command.Metadata metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("commit-sha-1"));
+        var issueUrl = Optional.of("https://github.com/acme/shop/issues/42");
+
+        TestUtil.await(onPushDispatcher.reportAnalysisResult(failure, new GHRepository(), Optional.of("sha-1"), metadata, true, issueUrl));
+        TestUtil.await(onPushDispatcher.reportFailure(new GHRepository(), Optional.of("sha-1"), new io.smallrye.mutiny.TimeoutException(), issueUrl, metadata));
+
+        Mockito.verify(onPushDispatcher).createGHCommitStatus(Mockito.eq("sha-1"), any(), Mockito.eq(GHCommitState.ERROR),
+            Mockito.eq("https://github.com/acme/shop/issues/42"), Mockito.eq("SBOM creation failed"), any());
+        Mockito.verify(onPushDispatcher).createGHCommitStatus(Mockito.eq("sha-1"), any(), Mockito.eq(GHCommitState.FAILURE),
+            Mockito.eq("https://github.com/acme/shop/issues/42"), Mockito.eq("SBOM analysis timed out"), any());
+    }
+
+    @Test
+    void testSuccessfulAnalysisLinksDependencyTrackEvenWithStatusIssue() {
+        var tracking = trackingDispatcher(true);
+        var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
+
+        TestUtil.await(tracking.dispatcher().reportAnalysisResult(
+            Result.success(Project.available("http://dtrack/projects/1", "1", Optional.empty())), tracking.repository(), Optional.of("sha-1"), metadata,
+            true, Optional.of("https://github.com/acme/shop/issues/42")));
+
+        Mockito.verify(tracking.dispatcher()).createGHCommitStatus(Mockito.eq("sha-1"), any(), Mockito.eq(GHCommitState.SUCCESS), Mockito.eq("http://dtrack/projects/1"), Mockito.eq("SBOM available"), any());
+    }
+
+    @Test
     void testOnPush_withoutCommitStillProvidesMetricStatus() {
         var dispatcher = new OnPushDispatcher();
         var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.empty());
@@ -223,7 +253,7 @@ class OnPushDispatcherTest {
         TestUtil.await(tracking.dispatcher().reportAnalysisResult(
             Result.success(Project.available("http://dtrack/projects/1", "1", Optional.empty())), tracking.repository(), Optional.of("sha-1"), metadata));
 
-        Mockito.verify(tracking.updater()).track(new CommitStatusMetricsUpdater.Target("acme/shop", "sha-1", "http://dtrack/projects/1", "SBOM available"));
+        Mockito.verify(tracking.updater()).track(new CommitStatusMetricsUpdater.Target("acme/shop", "sha-1", "http://dtrack/projects/1", "SBOM available", List.of("1")));
     }
 
     @Test
@@ -232,9 +262,9 @@ class OnPushDispatcherTest {
         var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
 
         TestUtil.await(tracking.dispatcher().reportAnalysisResult(
-            Result.success(Project.list("http://dtrack/projects?searchText=shop")), tracking.repository(), Optional.of("sha-1"), metadata));
+            Result.success(Project.list("http://dtrack/projects?searchText=shop", List.of("1", "2"))), tracking.repository(), Optional.of("sha-1"), metadata));
 
-        Mockito.verify(tracking.updater()).track(new CommitStatusMetricsUpdater.Target("acme/shop", "sha-1", "http://dtrack/projects?searchText=shop", "SBOMs available"));
+        Mockito.verify(tracking.updater()).track(new CommitStatusMetricsUpdater.Target("acme/shop", "sha-1", "http://dtrack/projects?searchText=shop", "SBOMs available", List.of("1", "2")));
     }
 
     @Test
@@ -255,7 +285,7 @@ class OnPushDispatcherTest {
         var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
 
         TestUtil.await(tracking.dispatcher().reportAnalysisResult(
-            Result.success(Project.available("http://dtrack/projects/1", "1", Optional.empty())), tracking.repository(), Optional.of("sha-1"), metadata, false));
+            Result.success(Project.available("http://dtrack/projects/1", "1", Optional.empty())), tracking.repository(), Optional.of("sha-1"), metadata, false, Optional.empty()));
 
         Mockito.verify(tracking.dispatcher()).createGHCommitStatus(Mockito.eq("sha-1"), any(), Mockito.eq(GHCommitState.SUCCESS), Mockito.eq("http://dtrack/projects/1"), Mockito.eq("SBOM available"), any());
         Mockito.verifyNoInteractions(tracking.updater());

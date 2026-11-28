@@ -81,7 +81,7 @@ class PullRequestReportingTest extends GitHubReportingTestSupport {
             assertThat(comment.body)
                 .contains(FAILED_HEADER)
                 .contains("`shop`")
-                .contains("probably `maven`")
+                .doesNotContain("probably")
                 .contains("Log excerpt")
                 .contains("Could not resolve dependencies")
                 .contains("pr0001")

@@ -137,11 +137,30 @@ class FailureReporterTest {
         assertThat(report.commitSha()).contains("abc123");
         assertThat(report.failures()).singleElement().satisfies(f -> {
             assertThat(f.project()).isEqualTo("backend");
-            assertThat(f.tool()).isEqualTo("maven");
+            assertThat(f.command()).isEqualTo("cdxgen -o bom.json");
             assertThat(f.exitCode()).isEqualTo(1);
             assertThat(f.excerpt()).contains("Could not resolve dependencies").doesNotContain(SECRET);
         });
-        assertThat(meters.find("analysis_failures").tag("kind", "REPO_ACTIONABLE").tag("tool", "maven").counter().count()).isEqualTo(1);
+        assertThat(meters.find("analysis_failures").tag("kind", "REPO_ACTIONABLE").tag("tool", "cdxgen").counter().count()).isEqualTo(1);
+    }
+
+    @Test
+    void environmentAndExcludesOfCdxgenAreReportedMaskedButNotOfThePrepareScript() {
+        var env = java.util.Map.of("GITHUB_TOKEN", "gh-secret-token", "JAVA_HOME", "/opt/jdk", "MVN_ARGS", "-B " + SECRET);
+        var excludes = List.of(".github", "mvnw");
+        var cdxgen = Result.<CdxgenClient.SBOMGenerationResult>failure(
+            new ProcessFailedException("cdxgen -o bom.json", 1, List.of("[ERROR] boom"), "backend", "").withReproduction(env, excludes));
+        var prepare = Result.<CdxgenClient.SBOMGenerationResult>failure(
+            new ProcessFailedException("prepare", 1, List.of("[ERROR] boom"), "backend", "").withReproduction(env, excludes));
+
+        var cdxgenReport = on().evaluate(ctx(), List.of(cdxgen), false, Optional.empty()).report();
+        var prepareReport = on().evaluate(ctx(), List.of(prepare), false, Optional.empty()).report();
+
+        assertThat(cdxgenReport.failures().getFirst().environment())
+            .containsEntry("GITHUB_TOKEN", "***").containsEntry("JAVA_HOME", "/opt/jdk").containsEntry("MVN_ARGS", "***");
+        assertThat(cdxgenReport.failures().getFirst().excludes()).containsExactly(".github", "mvnw");
+        assertThat(prepareReport.failures().getFirst().environment()).isEmpty();
+        assertThat(prepareReport.failures().getFirst().excludes()).isEmpty();
     }
 
     @Test
@@ -217,7 +236,7 @@ class FailureReporterTest {
     // ---- timeouts ----
 
     private static Result<CdxgenClient.SBOMGenerationResult> timeout() {
-        return processFailure("backend", "[INFO] building", "ETIMEDOUT while fetching");
+        return Result.failure(new io.smallrye.mutiny.TimeoutException());
     }
 
     @Test
@@ -229,7 +248,7 @@ class FailureReporterTest {
 
         assertThat(first.verdict()).isEqualTo(Verdict.INCONCLUSIVE);
         assertThat(second.verdict()).isEqualTo(Verdict.FAILED);
-        assertThat(second.report().failures().getFirst().summary()).containsIgnoringCase("timeout");
+        assertThat(second.report().failures().getFirst().notes()).singleElement().asString().containsIgnoringCase("did not finish in time");
     }
 
     @Test

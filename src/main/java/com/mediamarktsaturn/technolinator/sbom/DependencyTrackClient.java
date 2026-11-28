@@ -119,6 +119,10 @@ public class DependencyTrackClient {
             .onItem().invoke(deprecationCheck("GET /project/lookup"))
             .map(response -> {
                 if (response.statusCode() != 200) {
+                    if (response.statusCode() != 404) {
+                        Log.warnf("Failed to look up project %s in version %s, status: %s, message: %s, uploading anyway",
+                            projectName, projectVersion, response.statusCode(), response.bodyAsString());
+                    }
                     return Optional.<Project>empty();
                 }
                 var projectJson = response.bodyAsJsonObject();
