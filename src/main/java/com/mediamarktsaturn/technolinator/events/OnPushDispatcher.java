@@ -257,7 +257,7 @@ public class OnPushDispatcher extends DispatcherBase {
                         projectIds = List.of(a.projectId());
                     }
                     case Project.List l -> {
-                        url = l.searchUrl();
+                        url = l.url();
                         desc = "SBOMs available";
                         metricStatus = MetricStatusAnalysis.OK;
                         projectIds = l.projectIds();

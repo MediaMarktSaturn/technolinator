@@ -64,7 +64,7 @@ class AnalysisProcessHandlerBranchUploadTest {
         var sbomqs = mock(SbomqsClient.class);
         when(sbomqs.calculateQualityScore(any())).thenReturn(Uni.createFrom().item(Result.failure(new IllegalStateException("no sbomqs"))));
         return new AnalysisProcessHandler(null, null, dtrack, sbomqs, null, null, new ObjectMapper(),
-            false, false, "https://dtrack.example.com", true, "", true, true, "high", branches);
+            false, false, "https://dtrack.example.com", true, "", true, true, true, "high", branches);
     }
 
     private static List<Result<SBOMGenerationResult>> sboms(String... projects) {
@@ -98,6 +98,29 @@ class AnalysisProcessHandlerBranchUploadTest {
 
     private void handle(AnalysisProcessHandler handler, Event event, List<Result<SBOMGenerationResult>> sboms) {
         await(handler.handleDependencyTrack(event, details, sboms, metadata));
+    }
+
+    @Test
+    void multiModuleRepositoryLinksToItsParentProject() {
+        var parent = Project.available("http://dtrack/projects/parent", "parent", Optional.empty());
+        when(dtrack.createOrUpdateParentProject(any(), any())).thenReturn(Uni.createFrom().item(Result.success(parent)));
+        when(dtrack.uploadSBOM(any(), any(), eq("shop-api"), any(), any()))
+            .thenReturn(Uni.createFrom().item(Result.success(Project.available("http://dtrack/projects/2", "2", Optional.empty()))));
+
+        var result = await(handler(BranchAnalysisConfig.DISABLED).handleDependencyTrack(push("main"), details, sboms("shop-web", "shop-api"), metadata));
+
+        assertThat(result).isEqualTo(Result.success(Project.list("http://dtrack/projects/parent", List.of("1", "2"))));
+    }
+
+    @Test
+    void multiModuleRepositoryLinksToTheSearchWithoutParentProject() {
+        when(dtrack.createOrUpdateParentProject(any(), any())).thenReturn(Uni.createFrom().item(Result.success(Project.none())));
+        when(dtrack.uploadSBOM(any(), any(), eq("shop-api"), any(), any()))
+            .thenReturn(Uni.createFrom().item(Result.success(Project.available("http://dtrack/projects/2", "2", Optional.empty()))));
+
+        var result = await(handler(BranchAnalysisConfig.DISABLED).handleDependencyTrack(push("main"), details, sboms("shop-web", "shop-api"), metadata));
+
+        assertThat(result).isEqualTo(Result.success(Project.list("https://dtrack.example.com/projects?searchText=shop", List.of("1", "2"))));
     }
 
     @Test

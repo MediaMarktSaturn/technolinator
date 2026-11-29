@@ -45,6 +45,16 @@ public class CustomTestProfiles {
         }
     }
 
+    public static class CheckRunWriteDisabled implements QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of(
+                "app.commit_status.vulnerability_threshold", "high",
+                "app.check_run_write.enabled", "false"
+            );
+        }
+    }
+
     public static class BranchAnalysisEnabled implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {

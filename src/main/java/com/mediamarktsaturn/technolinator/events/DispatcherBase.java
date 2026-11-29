@@ -99,8 +99,7 @@ public abstract class DispatcherBase {
         DISABLED_PR_REPORTS,
         NON_DEFAULT_BRANCH,
         BOT_PR_IGNORED,
-        ELIGIBLE_FOR_ANALYSIS,
-        CONCURRENT_PR_LIMIT_EXCEEDED
+        ELIGIBLE_FOR_ANALYSIS
     }
 
     enum MetricStatusAnalysis {

@@ -455,6 +455,15 @@ public class FailureReporter {
         }).replaceWithVoid();
     }
 
+    /**
+     * Blocking.
+     *
+     * @return link to the comment of Technolinator in the pull-request, telling about its vulnerabilities and the failure of its analysis, empty if there is none
+     */
+    public Optional<String> pullRequestCommentUrl(GHPullRequest pullRequest) throws IOException {
+        return commentService.url(commentApi(pullRequest), botIdentity.login());
+    }
+
     IssueApi issueApi(GHRepository repo) {
         return new GitHubIssueApi(repo, botIdentity.login());
     }

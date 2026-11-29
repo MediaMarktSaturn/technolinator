@@ -53,7 +53,13 @@ Writing commit statuses can be switched off with `APP_COMMIT_STATUS_WRITE_ENABLE
 
 ### Default branch
 
-The status of the head commit tells about the SBOM only: `success` (*SBOM available*, linking to its Dependency-Track project, or to the search for the projects of the repository, if there are several; *no SBOM available* if there is nothing to analyse) or `error` if the analysis failed or timed out. The status of a failed analysis links to the [status issue](#failure-reporting) telling about the failure, if there is one. A `pending` status (*SBOM creation running*) is written before, if `APP_USE_PENDING_COMMIT_STATUS` is set.
+The status of the head commit tells about the SBOM only: `success` (*SBOM available*, *no SBOM available* if there is nothing to analyse) or `error` if the analysis failed or timed out. A `pending` status (*SBOM creation running*) is written before, if `APP_USE_PENDING_COMMIT_STATUS` is set.
+
+The *Details* of the status link to
+
+* the Dependency-Track project of the repository, if an SBOM is available, regardless of its vulnerabilities. For multi-module repositories, that's the parent project grouping the projects of the modules (the search for the projects of the repository, if the parent project couldn't be created).
+* the [status issue](#failure-reporting) telling about the failure, if the analysis failed or timed out. There's no link if there is no status issue, e.g. because the failure isn't one the repository owners can act on, or failure reporting is switched off. If one module of a multi-module repository fails, the analysis fails as a whole.
+* nowhere, if there is nothing to analyse, or while the analysis runs.
 
 Dependency-Track analyses the SBOM after it was uploaded, so it doesn't know the vulnerabilities by then. Therefore Technolinator asks it for the metrics of the projects uploaded by the analysis in the background after a successful analysis, and writes the status again once they are there, adding the **risk score** and the **number of vulnerabilities per severity**, as Dependency-Track calculated them (summed up over the modules of multi-module repositories; their parent project has no SBOM of its own and doesn't count):
 
@@ -71,25 +77,62 @@ The state stays `success`: Dependency-Track's findings don't fail the status of 
 
 ### Pull-requests
 
-The head commit of a pull-request gets a status telling about the vulnerabilities the analysis found, which are determined anyway for the pull-request comment, and linking to the projects of the repository in Dependency-Track:
+The head commit of a pull-request gets a status telling about the vulnerabilities the analysis found, which are determined anyway for the pull-request comment:
 
-| State     | Description                                                                            | When                                                                              |
-|-----------|----------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
-| `pending` | `SBOM creation running, vulnerability status unknown`                                  | The analysis starts                                                               |
-| `success` | `No vulnerabilities of severity high or above (0 critical, 0 high, 3 medium, 4 low)`   | There are no vulnerabilities at or above the threshold                            |
-| `failure` | `Vulnerabilities of severity high or above found: 1 critical, 2 high, 0 medium, 3 low` | There are vulnerabilities at or above the threshold                               |
-| `failure` | `Analysis failed, vulnerability status unknown`                                        | The SBOM creation or the vulnerability analysis failed                            |
-| `failure` | `Analysis timed out, vulnerability status unknown`                                     | The analysis took longer than `APP_ANALYSIS_TIMEOUT`                              |
+| State     | Description                                                                            | When                                                                              | Details link to |
+|-----------|----------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|-----------------|
+| `pending` | `SBOM creation running, vulnerability status unknown`                                  | The analysis starts                                                               | Dependency-Track |
+| `success` | `No vulnerabilities of severity high or above (0 critical, 0 high, 3 medium, 4 low)`   | There are no vulnerabilities at or above the threshold                            | Dependency-Track |
+| `failure` | `Vulnerabilities of severity high or above found: 1 critical, 2 high, 0 medium, 3 low` | There are vulnerabilities at or above the threshold                               | Pull-request comment |
+| `failure` | `Analysis failed, vulnerability status unknown`                                        | The SBOM creation or the vulnerability analysis failed                            | Pull-request comment |
+| `failure` | `Analysis timed out, vulnerability status unknown`                                     | The analysis took longer than `APP_ANALYSIS_TIMEOUT`                              | Pull-request comment |
 
-The threshold is set globally via `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` (`app.commit_status.vulnerability_threshold`): `critical`, `high` (default), `medium` or `low` is the lowest severity making the status fail. With `none`, pull-requests neither get a commit status nor a review requesting changes, and neither do they if pull-requests aren't analysed (`APP_PULL_REQUESTS_ENABLED`). `APP_COMMIT_STATUS_WRITE_ENABLED` switches off the commit status only.
+*Pull-request comment* is the comment of Technolinator on the pull-request with the vulnerability report (and the cause of a failure, see [failure reporting](#failure-reporting)). If there is none, e.g. because there was nothing to report, the details link to the projects of the repository in Dependency-Track as well. The [check run](#check-run) links to the same.
+
+The threshold is set globally via `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` (`app.commit_status.vulnerability_threshold`): `critical`, `high` (default), `medium` or `low` is the lowest severity making the status fail. With `none`, pull-requests neither get a commit status nor a check run nor a review requesting changes, and neither do they if pull-requests aren't analysed (`APP_PULL_REQUESTS_ENABLED`). `APP_COMMIT_STATUS_WRITE_ENABLED` switches off the commit status only.
+
+### Check run
+
+Alongside the commit status, the head commit of a pull-request gets a [check run](https://docs.github.com/en/rest/checks/runs) named *Supply Chain Security Gate*, which follows the very same rules: it is written at the same points in time, for the same reasons and with the same threshold, and it is not written where the commit status isn't (see the [quality gate](#quality-gate) for those cases).
+
+| Status        | Conclusion | Title (the same as the description of the commit status)                               | When                                                   |
+|---------------|------------|----------------------------------------------------------------------------------------|--------------------------------------------------------|
+| `in_progress` |            | `SBOM creation running, vulnerability status unknown`                                  | The analysis starts                                    |
+| `completed`   | `success`  | `No vulnerabilities of severity high or above (0 critical, 0 high, 3 medium, 4 low)`   | There are no vulnerabilities at or above the threshold |
+| `completed`   | `failure`  | `Vulnerabilities of severity high or above found: 1 critical, 2 high, 0 medium, 3 low` | There are vulnerabilities at or above the threshold    |
+| `completed`   | `failure`  | `Analysis failed, vulnerability status unknown`, `Analysis timed out, ...`             | The SBOM creation or the vulnerability analysis failed, or took longer than `APP_ANALYSIS_TIMEOUT` |
+
+* Its details link to the same as the commit status, and the text links to the projects of the repository in Dependency-Track.
+* Every state is written as a new check run of the same name on the commit, GitHub takes the latest one into account.
+* It needs the GitHub app permission **Checks: Read and write**, which the commit status doesn't need, see [Adoption](Adoption.md#github-app-requirements). Installations of the app have to accept that permission. Without it, writing the check run fails with an error in the log and doesn't affect the analysis, the commit status and the review. Set `APP_CHECK_RUN_WRITE_ENABLED=false` to not write check runs at all.
+* Its name differs from the context of the commit status on purpose, so a branch protection requires one of them explicitly.
+
+### Quality gate
+
+The check run (as well as the commit status) can be used as a quality gate of a branch protection rule or ruleset: *Require status checks to pass*, then add
+
+* **Supply Chain Security Gate** (check run, source: the GitHub app), or
+* **Supply Chain Security** (commit status)
+
+as required. Pull-requests can't be merged then until the SBOM was created and no vulnerability at or above `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` was found; a failed or timed out analysis blocks as well. Select the GitHub app as the source of the required check run, so no other app can satisfy it. GitHub offers a check in the rule only after it has been reported on any commit of the repository.
+
+Make sure the gate doesn't wait forever: **neither the check run nor the commit status is written** if
+
+* the pull-request is by a bot, which is ignored by default (`APP_PULL_REQUESTS_IGNORE_BOTS=true`; set it to `false` to analyse e.g. Renovate or Dependabot pull-requests),
+* the pull-request is not analysed at all (`APP_PULL_REQUESTS_ENABLED=false`),
+* the repository is excluded (`APP_ENABLED_REPOS`, `enable: false` or `enablePullRequestReport: false` in its [repository config](Repository_Config.md)),
+* the threshold is `none`.
+
+A required check which is never reported stays *Expected — Waiting for status to be reported*. For repositories not to be gated, don't require the check there.
 
 ### Requesting changes
 
-If the analysis of a pull-request finds vulnerabilities at or above the same threshold, Technolinator reviews the pull-request with *Request changes*, stating the number of vulnerabilities per severity and pinned to the analysed commit. The commit status fails alongside, so a branch protection can require either of them.
+If the analysis of a pull-request finds vulnerabilities at or above the same threshold, Technolinator reviews the pull-request with *Request changes*, stating the number of vulnerabilities per severity and pinned to the analysed commit. The commit status and the check run fail alongside, so a branch protection can require either of them.
 
 * The review is kept while the analysis states the same numbers, and replaced (the old one is dismissed) if they change.
 * Once the analysis doesn't find vulnerabilities at or above the threshold anymore, the review is dismissed, so it doesn't block the merge. If the vulnerabilities can't be determined (the analysis failed or timed out), an existing review stays as it is.
-* Only reviews written by the GitHub app, requesting changes and carrying Technolinator's marker are touched, and reviews of people never are.
+* The text of the review tells the progress of the pull-request: with every change of the status, the previous status is struck through and the new one is appended, either the new numbers of vulnerabilities or that they are resolved. The history is carried over to a replacing review, and the text of the dismissed review is updated with the resolution (the last 20 statuses are kept).
+* Only reviews written by the GitHub app, requesting changes (or having done so before being dismissed) and carrying Technolinator's marker are touched, and reviews of people never are.
 * It needs the permission *Pull requests: Read and write* of the GitHub app, which commenting needs, too. A review failing to be written is logged and doesn't affect the analysis.
 * It can be switched off with `APP_PULL_REQUESTS_REQUEST_CHANGES_ENABLED=false`.
 
@@ -130,7 +173,7 @@ If an analysis fails for a reason the repository owners can act on (e.g. a broke
   * The issue is assigned to the users listed in the repository's `CODEOWNERS` (individual users only, teams can't be assigned).
   * Repositories with disabled issues are skipped.
   * The commit status of the failed analysis links to the issue (*Details*).
-* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Pull-request comments contain the same, but neither the log nor the instructions to reproduce are shown for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set.
+* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Pull-request comments contain the same, but neither the log nor the instructions to reproduce are shown for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set. The commit status and the check run of the failed analysis link to the comment (*Details*).
 
 Repositories analysed as several projects (see `projects` in the [repository config](Repository_Config.md)) fail partially: the report names each failing project and its folder (`Module`), and states how many of the projects were analysed successfully. Only the failing projects are affected and shown in detail.
 
