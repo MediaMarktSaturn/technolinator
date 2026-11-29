@@ -17,6 +17,7 @@ import org.mockito.Mockito;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,6 +43,7 @@ class PullRequestReviewerTest {
         when(bot.login()).thenReturn(Optional.of(BOT));
         reviewer = Mockito.spy(new PullRequestReviewer(bot, mock(io.quarkiverse.githubapp.GitHubClientProvider.class), mock(io.quarkiverse.githubapp.InstallationTokenProvider.class)));
         Mockito.doNothing().when(reviewer).updateBody(any(), any(), anyString());
+        Mockito.doNothing().when(reviewer).hide(any(), any());
         when(pullRequest.createReview()).thenReturn(builder);
         when(pullRequest.getHtmlUrl()).thenReturn(java.net.URI.create("https://github.com/acme/shop/pull/1").toURL());
         reviews();
@@ -112,6 +114,7 @@ class PullRequestReviewerTest {
         assertThat(action).isEqualTo(PullRequestReviewer.Action.KEPT);
         verify(own, never()).dismiss(anyString());
         verify(pullRequest, never()).createReview();
+        verify(reviewer, never()).hide(any(), any());
     }
 
     @Test
@@ -123,6 +126,31 @@ class PullRequestReviewerTest {
 
         assertThat(action).isEqualTo(PullRequestReviewer.Action.REQUESTED_CHANGES);
         verify(own).dismiss(anyString());
+        verify(builder).create();
+        verify(reviewer).hide(pullRequest, List.of(own));
+    }
+
+    @Test
+    void hidesAllReviewsBeforeTheNewOneAsItTellsTheirHistory() throws IOException {
+        var resolved = review(GHPullRequestReviewState.DISMISSED, PullRequestReviewer.resolvedBody(PullRequestReviewer.body(FINDINGS, Severity.HIGH), Severity.HIGH), BOT);
+        var foreign = review(GHPullRequestReviewState.CHANGES_REQUESTED, "please fix", "alice");
+        var replaced = ownReview(new VulnerabilitySummary(0, 1, 0, 0, 0));
+        reviews(resolved, foreign, replaced);
+
+        reviewer.review(pullRequest, "c0ffee", FINDINGS, Severity.HIGH);
+
+        verify(reviewer).hide(pullRequest, List.of(resolved, replaced));
+    }
+
+    @Test
+    void requestsChangesEvenIfOutdatedReviewsCanNotBeHidden() throws IOException {
+        var own = ownReview(new VulnerabilitySummary(0, 1, 0, 0, 0));
+        reviews(own);
+        Mockito.doThrow(new IOException("forbidden")).when(reviewer).hide(any(), any());
+
+        var action = reviewer.review(pullRequest, "c0ffee", FINDINGS, Severity.HIGH);
+
+        assertThat(action).isEqualTo(PullRequestReviewer.Action.REQUESTED_CHANGES);
         verify(builder).create();
     }
 
@@ -137,6 +165,19 @@ class PullRequestReviewerTest {
         verify(own).dismiss(any());
         verify(pullRequest, never()).createReview();
         verify(reviewer).updateBody(pullRequest, own, PullRequestReviewer.resolvedBody(own.getBody(), Severity.HIGH));
+        verify(reviewer, never()).hide(any(), any());
+    }
+
+    @Test
+    void keepsTheResolvedReviewVisibleAndHidesTheOnesBefore() throws IOException {
+        var older = review(GHPullRequestReviewState.DISMISSED, PullRequestReviewer.body(new VulnerabilitySummary(0, 1, 0, 0, 0), Severity.HIGH), BOT);
+        var latest = ownReview(FINDINGS);
+        reviews(older, latest);
+
+        reviewer.review(pullRequest, "c0ffee", VulnerabilitySummary.NONE, Severity.HIGH);
+
+        verify(reviewer).updateBody(any(), Mockito.eq(latest), anyString());
+        verify(reviewer).hide(pullRequest, List.of(older));
     }
 
     @Test
@@ -174,18 +215,25 @@ class PullRequestReviewerTest {
         assertThat(lines.get(3)).startsWith("**Technolinator requests changes:**").contains("1 high");
     }
 
-    @Test
-    void updatesTheTextOfTheReviewAsTheInstallationOfTheApp() throws Exception {
-        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
-        var received = new java.util.concurrent.CompletableFuture<String[]>();
-        server.createContext("/", exchange -> {
-            var body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            received.complete(new String[]{exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("Authorization"), body});
-            exchange.sendResponseHeaders(200, -1);
-            exchange.close();
-        });
-        server.start();
-        try {
+    /**
+     * Stands in for the REST and GraphQL API of GitHub, answering every request with [response]
+     */
+    private record FakeGitHub(com.sun.net.httpserver.HttpServer server, java.util.concurrent.BlockingQueue<String[]> requests, PullRequestReviewer reviewer)
+        implements AutoCloseable {
+
+        static FakeGitHub start(GHPullRequest pullRequest, String response) throws IOException {
+            var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+            var requests = new java.util.concurrent.LinkedBlockingQueue<String[]>();
+            server.createContext("/", exchange -> {
+                var body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                requests.add(new String[]{exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("Authorization"), body});
+                var bytes = response.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length == 0 ? -1 : bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            server.start();
+
             var github = mock(org.kohsuke.github.GitHub.class);
             var app = mock(org.kohsuke.github.GHApp.class);
             var installation = mock(org.kohsuke.github.GHAppInstallation.class);
@@ -205,19 +253,74 @@ class PullRequestReviewerTest {
             when(repository.getFullName()).thenReturn("acme/shop");
             when(pullRequest.getRepository()).thenReturn(repository);
             when(pullRequest.getNumber()).thenReturn(1);
+            return new FakeGitHub(server, requests, new PullRequestReviewer(mock(BotIdentity.class), clientProvider, tokenProvider));
+        }
+
+        String[] nextRequest() throws InterruptedException {
+            return requests.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void updatesTheTextOfTheReviewAsTheInstallationOfTheApp() throws Exception {
+        try (var github = FakeGitHub.start(pullRequest, "")) {
             var review = mock(GHPullRequestReview.class);
             when(review.getId()).thenReturn(7L);
 
-            new PullRequestReviewer(mock(BotIdentity.class), clientProvider, tokenProvider).updateBody(pullRequest, review, "~~old~~ \"new\"");
+            github.reviewer().updateBody(pullRequest, review, "~~old~~ \"new\"");
 
-            var request = received.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            var request = github.nextRequest();
             assertThat(request[0]).isEqualTo("PUT");
             assertThat(request[1]).isEqualTo("/repos/acme/shop/pulls/1/reviews/7");
             assertThat(request[2]).isEqualTo("Bearer s3cr3t");
             assertThat(request[3]).isEqualTo("{\"body\":\"~~old~~ \\\"new\\\"\"}");
-        } finally {
-            server.stop(0);
         }
+    }
+
+    @Test
+    void hidesReviewsAsOutdatedByOneGraphQlRequest() throws Exception {
+        try (var github = FakeGitHub.start(pullRequest, "{\"data\":{}}")) {
+            var first = mock(GHPullRequestReview.class);
+            when(first.getNodeId()).thenReturn("PRR_1");
+            var second = mock(GHPullRequestReview.class);
+            when(second.getNodeId()).thenReturn("PRR_2");
+
+            github.reviewer().hide(pullRequest, List.of(first, second));
+
+            var request = github.nextRequest();
+            assertThat(request[0]).isEqualTo("POST");
+            assertThat(request[1]).isEqualTo("/graphql");
+            assertThat(request[2]).isEqualTo("Bearer s3cr3t");
+            var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(request[3]);
+            assertThat(json.path("query").asText()).isEqualTo("mutation($id0: ID!, $id1: ID!) {"
+                + " m0: minimizeComment(input: {subjectId: $id0, classifier: OUTDATED}) { clientMutationId }"
+                + " m1: minimizeComment(input: {subjectId: $id1, classifier: OUTDATED}) { clientMutationId } }");
+            assertThat(json.path("variables").path("id0").asText()).isEqualTo("PRR_1");
+            assertThat(json.path("variables").path("id1").asText()).isEqualTo("PRR_2");
+        }
+    }
+
+    @Test
+    void failsToHideIfGitHubRefuses() throws Exception {
+        try (var github = FakeGitHub.start(pullRequest, "{\"errors\":[{\"message\":\"Resource not accessible by integration\"}]}")) {
+            var review = mock(GHPullRequestReview.class);
+            when(review.getNodeId()).thenReturn("PRR_1");
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> github.reviewer().hide(pullRequest, List.of(review)))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Resource not accessible by integration");
+        }
+    }
+
+    @Test
+    void knowsTheGraphQlEndpoint() {
+        assertThat(PullRequestReviewer.graphQlUrl("https://api.github.com")).isEqualTo("https://api.github.com/graphql");
+        assertThat(PullRequestReviewer.graphQlUrl("https://github.example.com/api/v3")).isEqualTo("https://github.example.com/api/graphql");
     }
 
     @Test
@@ -284,5 +387,6 @@ class PullRequestReviewerTest {
             verify(review, never()).dismiss(any());
         }
         verify(reviewer, never()).updateBody(any(), any(), anyString());
+        verify(reviewer, never()).hide(any(), any());
     }
 }

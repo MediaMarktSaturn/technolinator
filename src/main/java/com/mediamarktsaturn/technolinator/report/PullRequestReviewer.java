@@ -33,6 +33,7 @@ import java.util.Optional;
  *     <li>The text of the review tracks the progress of the pull-request: whenever the status changes, the previous status is struck through
  *     and the new one is appended, which is either the new numbers or that the vulnerabilities are resolved.
  *     The history is carried over to replacing reviews, and the dismissed review is updated with the resolution.</li>
+ *     <li>As the latest review tells the whole history, the ones before are hidden as outdated, like it's possible in the GitHub UI.</li>
  * </ul>
  * Only reviews of the app, that requested changes (or did so before being dismissed) and carry the {@link #MARKER}, are touched.
  */
@@ -123,6 +124,8 @@ public class PullRequestReviewer {
             }
             review.create();
             Log.infof("Requested changes of pull-request %s: %s", pullRequest.getHtmlUrl(), vulnerabilities.describe());
+            // the new review carries the history of all the ones before
+            hideOutdated(pullRequest, own);
             return Action.REQUESTED_CHANGES;
         }
 
@@ -141,7 +144,22 @@ public class PullRequestReviewer {
             Log.warnf(e, "Could not update the text of the review of pull-request %s", pullRequest.getHtmlUrl());
         }
         Log.infof("Resolved the review of pull-request %s, as there are no vulnerabilities of severity %s or above anymore", pullRequest.getHtmlUrl(), threshold.label());
+        hideOutdated(pullRequest, own.subList(0, own.size() - 1));
         return active.isEmpty() ? Action.UPDATED : Action.DISMISSED;
+    }
+
+    /**
+     * Hides the [reviews] as outdated, which is best effort: they are dismissed already, so they don't block anything if that fails.
+     */
+    private void hideOutdated(GHPullRequest pullRequest, List<GHPullRequestReview> reviews) {
+        if (reviews.isEmpty()) {
+            return;
+        }
+        try {
+            hide(pullRequest, reviews);
+        } catch (IOException | RuntimeException e) {
+            Log.warnf(e, "Could not hide the outdated reviews of pull-request %s", pullRequest.getHtmlUrl());
+        }
     }
 
     /**
@@ -221,27 +239,73 @@ public class PullRequestReviewer {
      */
     protected void updateBody(GHPullRequest pullRequest, GHPullRequestReview review, String body) throws IOException {
         var repository = pullRequest.getRepository();
+        send(pullRequest, "PUT", apiUrl -> "%s/repos/%s/pulls/%d/reviews/%d".formatted(apiUrl, repository.getFullName(), pullRequest.getNumber(), review.getId()),
+            Map.of("body", body));
+    }
+
+    /**
+     * Hides (minimizes) the [reviews] as outdated, which only the GraphQL API supports. Reviews already hidden stay as they are.
+     */
+    protected void hide(GHPullRequest pullRequest, List<GHPullRequestReview> reviews) throws IOException {
+        var ids = reviews.stream().map(GHPullRequestReview::getNodeId).filter(id -> id != null && !id.isBlank()).distinct().toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        // one request for all of them, each mutation aliased
+        var parameters = new StringBuilder();
+        var mutations = new StringBuilder();
+        var variables = new java.util.LinkedHashMap<String, Object>();
+        for (var i = 0; i < ids.size(); i++) {
+            parameters.append(i == 0 ? "" : ", ").append("$id%d: ID!".formatted(i));
+            mutations.append(" m%d: minimizeComment(input: {subjectId: $id%d, classifier: OUTDATED}) { clientMutationId }".formatted(i, i));
+            variables.put("id" + i, ids.get(i));
+        }
+        var query = "mutation(%s) {%s }".formatted(parameters, mutations);
+        var response = JSON.readTree(send(pullRequest, "POST", PullRequestReviewer::graphQlUrl, Map.of("query", query, "variables", variables)));
+        var errors = response.path("errors");
+        if (errors.isArray() && !errors.isEmpty()) {
+            throw new IOException("GitHub refused to hide reviews: %s".formatted(Commons.truncate(errors.toString(), 500, "...")));
+        }
+        Log.infof("Hid %d outdated reviews of pull-request %s", ids.size(), pullRequest.getHtmlUrl());
+    }
+
+    /**
+     * @return the GraphQL endpoint belonging to the REST API: {@code https://api.github.com/graphql}, or {@code https://host/api/graphql} for GitHub Enterprise Server
+     */
+    static String graphQlUrl(String apiUrl) {
+        return apiUrl.endsWith("/v3") ? apiUrl.substring(0, apiUrl.length() - "/v3".length()) + "/graphql" : apiUrl + "/graphql";
+    }
+
+    /**
+     * Sends the [payload] as JSON, authenticated as the installation of the GitHub app having access to the repository of the pull-request.
+     *
+     * @param url builds the URL to send to from the URL of the REST API
+     * @return the body of the response
+     */
+    private String send(GHPullRequest pullRequest, String method, java.util.function.UnaryOperator<String> url, Object payload) throws IOException {
+        var repository = pullRequest.getRepository();
         var github = clientProvider.getApplicationClient();
         var installation = github.getApp().getInstallationByRepository(repository.getOwnerName(), repository.getName());
         var token = tokenProvider.getInstallationToken(installation.getId()).token();
         var apiUrl = github.getApiUrl().replaceAll("/+$", "");
-        var request = HttpRequest.newBuilder(URI.create("%s/repos/%s/pulls/%d/reviews/%d".formatted(apiUrl, repository.getFullName(), pullRequest.getNumber(), review.getId())))
+        var request = HttpRequest.newBuilder(URI.create(url.apply(apiUrl)))
             .timeout(REQUEST_TIMEOUT)
             .header("Authorization", "Bearer " + token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("Content-Type", "application/json")
-            .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("body", body))))
+            .method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)))
             .build();
         try {
             var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() / 100 != 2) {
-                throw new IOException("GitHub answered with status %d to the update of review %d: %s".formatted(
-                    response.statusCode(), review.getId(), Commons.truncate(response.body(), 500, "...")));
+                throw new IOException("GitHub answered %s %s with status %d: %s".formatted(
+                    method, request.uri(), response.statusCode(), Commons.truncate(response.body(), 500, "...")));
             }
+            return response.body();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while updating review %d".formatted(review.getId()), e);
+            throw new IOException("Interrupted while calling %s %s".formatted(method, request.uri()), e);
         }
     }
 

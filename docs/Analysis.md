@@ -132,6 +132,7 @@ If the analysis of a pull-request finds vulnerabilities at or above the same thr
 * The review is kept while the analysis states the same numbers, and replaced (the old one is dismissed) if they change.
 * Once the analysis doesn't find vulnerabilities at or above the threshold anymore, the review is dismissed, so it doesn't block the merge. If the vulnerabilities can't be determined (the analysis failed or timed out), an existing review stays as it is.
 * The text of the review tells the progress of the pull-request: with every change of the status, the previous status is struck through and the new one is appended, either the new numbers of vulnerabilities or that they are resolved. The history is carried over to a replacing review, and the text of the dismissed review is updated with the resolution (the last 20 statuses are kept).
+* As the latest review tells the whole history, the reviews of Technolinator before it are hidden as *outdated* (like *Hide* in the GitHub UI does), so the pull-request shows just one of them expanded. Hiding is best effort: if it fails, it is logged, and the reviews stay visible.
 * Only reviews written by the GitHub app, requesting changes (or having done so before being dismissed) and carrying Technolinator's marker are touched, and reviews of people never are.
 * It needs the permission *Pull requests: Read and write* of the GitHub app, which commenting needs, too. A review failing to be written is logged and doesn't affect the analysis.
 * It can be switched off with `APP_PULL_REQUESTS_REQUEST_CHANGES_ENABLED=false`.
