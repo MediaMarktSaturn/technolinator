@@ -80,6 +80,18 @@ public class PrStatusCommentService {
         }
     }
 
+    /**
+     * @param botLogin login of the GitHub app, any bot is taken for it if unknown
+     * @return link to the comment of Technolinator, which {@link #update} maintains, empty if there is none
+     */
+    public Optional<String> url(CommentApi api, Optional<String> botLogin) throws IOException {
+        return api.findComments(PrStatusCommentService::isStatusComment).stream()
+            .filter(c -> BotIdentity.isWrittenByApp(c.authorLogin(), botLogin))
+            .map(CommentApi.Comment::url)
+            .filter(url -> url != null && !url.isBlank())
+            .findFirst();
+    }
+
     private Action doUpdate(CommentApi api, Update u) throws IOException {
         var found = api.findComments(PrStatusCommentService::isStatusComment);
         // Anyone can write the marker into a comment, but only comments of the app can be updated, and be trusted.

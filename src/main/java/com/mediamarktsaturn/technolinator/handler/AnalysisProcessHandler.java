@@ -93,6 +93,8 @@ public class AnalysisProcessHandler {
         String backstageAnnotationRegex,
         @ConfigProperty(name = "app.commit_status_write.enabled")
         boolean commitStatusWriteEnabled,
+        @ConfigProperty(name = "app.check_run_write.enabled")
+        boolean checkRunWriteEnabled,
         @ConfigProperty(name = "app.pull_requests.request_changes.enabled")
         boolean requestChangesEnabled,
         @ConfigProperty(name = "app.commit_status.vulnerability_threshold")
@@ -111,7 +113,8 @@ public class AnalysisProcessHandler {
         this.dtrackUrl = dtrackUrl;
         this.pullRequestReportsEnabled = pullRequestReportsEnabled;
         this.backstageCatalogPattern = compileBackstageAnnotationPattern(backstageAnnotationRegex);
-        this.vulnerabilityCheckEnabled = (commitStatusWriteEnabled || requestChangesEnabled)
+        // the check run waits for the vulnerabilities, so they need to be looked at, even if neither the commit status nor the review asks for them
+        this.vulnerabilityCheckEnabled = (commitStatusWriteEnabled || checkRunWriteEnabled || requestChangesEnabled)
             && VulnerabilitySummary.Severity.parseThreshold(vulnerabilityThreshold).isPresent();
     }
 
@@ -501,7 +504,9 @@ public class AnalysisProcessHandler {
                         return Result.success(projects.get(0));
                     } else {
                         var projectIds = projects.stream().map(p -> ((Project.Available) p).projectId()).toList();
-                        return Result.success(Project.list(buildDTrackProjectSearchUrl(repoDetails.name()), projectIds));
+                        // the parent project groups the projects of the modules, so it's the one of the repository
+                        var url = parentProject instanceof Project.Available parentAvailable ? parentAvailable.url() : buildDTrackProjectSearchUrl(repoDetails.name());
+                        return Result.success(Project.list(url, projectIds));
                     }
                 }));
     }

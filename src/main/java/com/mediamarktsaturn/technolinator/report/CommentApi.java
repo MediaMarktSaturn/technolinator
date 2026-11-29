@@ -13,8 +13,9 @@ public interface CommentApi {
     /**
      * @param id          opaque identification, only to be passed back to this API
      * @param authorLogin login of the author, empty if unknown
+     * @param url         link to the comment, empty if unknown
      */
-    record Comment(String id, String body, String authorLogin) {
+    record Comment(String id, String body, String authorLogin, String url) {
     }
 
     /**

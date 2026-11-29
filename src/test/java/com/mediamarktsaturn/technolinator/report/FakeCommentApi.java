@@ -20,21 +20,26 @@ class FakeCommentApi implements CommentApi {
     @Override
     public String create(String body) {
         add("technolinator[bot]", body);
-        return "https://github.com/fake/repo/pull/1#issuecomment-" + ids;
+        return url(String.valueOf(ids));
     }
 
     void add(String author, String body) {
-        comments.add(new Comment(String.valueOf(++ids), body, author));
+        var id = String.valueOf(++ids);
+        comments.add(new Comment(id, body, author, url(id)));
+    }
+
+    static String url(String id) {
+        return "https://github.com/fake/repo/pull/1#issuecomment-" + id;
     }
 
     @Override
     public String update(String id, String body) {
         for (var i = 0; i < comments.size(); i++) {
             if (comments.get(i).id().equals(id)) {
-                comments.set(i, new Comment(id, body, comments.get(i).authorLogin()));
+                comments.set(i, new Comment(id, body, comments.get(i).authorLogin(), url(id)));
             }
         }
-        return "https://github.com/fake/repo/pull/1#issuecomment-" + id;
+        return url(id);
     }
 
     @Override

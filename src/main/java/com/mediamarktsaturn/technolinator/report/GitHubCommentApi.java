@@ -32,7 +32,7 @@ public class GitHubCommentApi implements CommentApi {
             .forEach(comment -> {
                 var id = String.valueOf(comment.getId());
                 comments.put(id, comment);
-                result.add(new Comment(id, comment.getBody(), authorOf(comment)));
+                result.add(new Comment(id, comment.getBody(), authorOf(comment), comment.getHtmlUrl() == null ? "" : comment.getHtmlUrl().toString()));
             });
         return result;
     }

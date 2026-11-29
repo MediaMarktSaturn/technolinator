@@ -41,7 +41,7 @@ Go to *Settings* → *Developer settings* → *GitHub Apps* → *New GitHub App*
 | Webhook → Active              | checked                                                                                                                |
 | Webhook URL                   | The public URL Technolinator is reachable at, e.g. `https://technolinator.example.com/`, see [step 5](#5-let-github-reach-technolinator). Can be changed later |
 | Webhook secret                | A random string, e.g. generated using `openssl rand -hex 20`. It's your `QUARKUS_GITHUB_APP_WEBHOOK_SECRET`            |
-| Repository permissions        | *Commit statuses*: Read and write, *Contents*: Read-only, *Issues*: Read and write, *Pull requests*: Read and write, *Metadata*: Read-only       |
+| Repository permissions        | *Checks*: Read and write (optional, see [check run](Analysis.md#check-run)), *Commit statuses*: Read and write, *Contents*: Read-only, *Issues*: Read and write, *Pull requests*: Read and write, *Metadata*: Read-only       |
 | Subscribe to events           | *Pull request*, *Push*, *Repository* and *Release*                                                                     |
 | Where can this app be installed | *Only on this account* is sufficient for a private deployment                                                        |
 
@@ -188,6 +188,7 @@ Metrics and a Grafana dashboard are described in [Runtime configuration](Runtime
 | No event arrives for a repository                                    | The app isn't installed for that repository (*Only select repositories*), or the event (*Push*, *Pull request*, *Repository*, *Release*) isn't subscribed |
 | Analysis runs, but the upload to Dependency-Track fails              | `DTRACK_URL`/`DTRACK_API_URL` reachable from within the container, API key valid and its team having the [permissions](#1-dependency-track-api-key) |
 | No commit status                                                     | The app needs *Commit statuses: Read and write*; `APP_COMMIT_STATUS_WRITE_ENABLED` must not be `false`                                       |
+| No check run on pull-requests                                        | The app needs *Checks: Read and write*, which existing installations have to accept again; `APP_CHECK_RUN_WRITE_ENABLED` must not be `false`. The log tells *Could not set commit ... check run* otherwise. See [Check run](Analysis.md#check-run) |
 | No pull request comment                                              | The app needs *Pull requests: Read and write*; check `APP_PULL_REQUESTS_ENABLED`, and that the author isn't a bot (`APP_PULL_REQUESTS_IGNORE_BOTS`) |
 | Analyses are killed or time out                                      | Give the container more memory/CPU, see [Deployment](Deployment_Config.md), or raise `APP_ANALYSIS_TIMEOUT`                                   |
 | Java stack traces are hard to read                                   | Switch to text logging with `QUARKUS_LOG_CONSOLE_JSON=false`                                                                                  |

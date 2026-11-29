@@ -30,6 +30,22 @@ class PrStatusCommentServiceTest {
     }
 
     @Test
+    void tellsTheLinkToTheCommentOfTheApp() throws IOException {
+        api.add("mallory", "fake\n\n" + COMMENT_MARKER);
+        api.add("alice", "unrelated");
+        cut.update(api, update(Outcome.SUCCEEDED, T0, "## Report"));
+
+        assertThat(cut.url(api, Optional.of("technolinator[bot]"))).contains(FakeCommentApi.url("3"));
+    }
+
+    @Test
+    void tellsNoLinkWithoutCommentOfTheApp() throws IOException {
+        api.add("mallory", "fake\n\n" + COMMENT_MARKER);
+
+        assertThat(cut.url(api, Optional.of("technolinator[bot]"))).isEmpty();
+    }
+
+    @Test
     void successCreatesTheReportCommentAsBefore() throws IOException {
         var action = cut.update(api, update(Outcome.SUCCEEDED, T0, "## Report"));
 
