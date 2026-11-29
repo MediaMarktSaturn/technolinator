@@ -26,6 +26,7 @@ import org.kohsuke.github.GHCommitState;
 import org.kohsuke.github.GHEventPayload;
 import org.kohsuke.github.GHPullRequest;
 import org.kohsuke.github.GHRepository;
+import org.kohsuke.github.HttpException;
 import org.kohsuke.github.GHUser;
 
 import java.io.IOException;
@@ -51,12 +52,6 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      */
     @ConfigProperty(name = "app.pull_requests.request_changes.enabled")
     boolean requestChanges;
-
-    /**
-     * Whether pull-requests get a check run telling the same as their commit status, which needs the permission *Checks: Read and write*
-     */
-    @ConfigProperty(name = "app.check_run_write.enabled")
-    boolean checkRunWrite;
 
     @Inject
     PullRequestReviewer reviewer;
@@ -123,9 +118,9 @@ public class OnPullRequestDispatcher extends DispatcherBase {
             final double analysisStart = System.currentTimeMillis();
             DoubleSupplier duration = () -> System.currentTimeMillis() - analysisStart;
             final var threshold = vulnerabilityThreshold();
-            // the commit status tells about the vulnerabilities, which are not known yet
-            final var commitStatusEnabled = threshold.isPresent() && Boolean.TRUE.equals(enabledCommitStatusWrite);
+            // the check run replaces the commit status, so pull-requests show a single status, see writeStatus
             final var checkRunEnabled = threshold.isPresent() && checkRunWrite;
+            final var commitStatusEnabled = threshold.isPresent() && Boolean.TRUE.equals(enabledCommitStatusWrite);
             final var reviewEnabled = threshold.isPresent() && requestChanges;
             if (commitStatusEnabled || checkRunEnabled) {
                 writeStatus(repo, pullRequest, commitSha, VulnerabilityCommitStatus.pending(), commitStatusEnabled, checkRunEnabled, metadata)
@@ -193,7 +188,7 @@ public class OnPullRequestDispatcher extends DispatcherBase {
     }
 
     /**
-     * Tells the vulnerabilities found to the commit status and the check run of the head commit, and to the review of the pull-request, as far as they are enabled.
+     * Tells the vulnerabilities found to the check run (or commit status) of the head commit, and to the review of the pull-request, as far as they are enabled.
      * Never fails, none of them affects the analysis.
      */
     private Uni<Void> reportVulnerabilities(GHRepository repo, GHPullRequest pullRequest, String commitSha, Result<VulnerabilitySummary> vulnerabilities,
@@ -228,14 +223,20 @@ public class OnPullRequestDispatcher extends DispatcherBase {
     }
 
     /**
-     * Tells the status to the commit status and the check run of the head commit, as far as they are enabled.
-     * Never fails, neither of them being written affects the other.
+     * Tells the status to the check run of the head commit, or to its commit status instead, so the pull-request shows a single status.
+     * The commit status is written if check runs are switched off, or if GitHub denies the check run because the app lacks the permission,
+     * and only if commit statuses are enabled. Never fails.
      */
     private Uni<Void> writeStatus(GHRepository repo, GHPullRequest pullRequest, String commitSha, VulnerabilityCommitStatus status,
                                   boolean commitStatusEnabled, boolean checkRunEnabled, Command.Metadata metadata) {
         return detailsUrl(repo, pullRequest, status, metadata).chain(detailsUrl -> {
-            var commitStatus = commitStatusEnabled ? writeCommitStatus(repo, commitSha, status, detailsUrl, metadata) : Uni.createFrom().voidItem();
-            return commitStatus.chain(() -> checkRunEnabled ? writeCheckRun(repo, commitSha, status, detailsUrl, metadata) : Uni.createFrom().voidItem());
+            if (!checkRunEnabled) {
+                return commitStatusEnabled ? writeCommitStatus(repo, commitSha, status, detailsUrl, metadata) : Uni.createFrom().voidItem();
+            }
+            return writeCheckRun(repo, commitSha, status, detailsUrl, metadata)
+                .chain(denied -> denied && commitStatusEnabled
+                    ? writeCommitStatus(repo, commitSha, status, detailsUrl, metadata)
+                    : Uni.createFrom().voidItem());
         });
     }
 
@@ -260,8 +261,10 @@ public class OnPullRequestDispatcher extends DispatcherBase {
     /**
      * Creates a check run for the head commit of the PR, linking to the [detailsUrl].
      * Check runs of the same name replace each other, the latest counts. Never fails, a check run not written doesn't affect the analysis.
+     *
+     * @return whether GitHub denied the check run because the app lacks the permission *Checks: Read and write*
      */
-    private Uni<Void> writeCheckRun(GHRepository repo, String commitSha, VulnerabilityCommitStatus status, String detailsUrl, Command.Metadata metadata) {
+    private Uni<Boolean> writeCheckRun(GHRepository repo, String commitSha, VulnerabilityCommitStatus status, String detailsUrl, Command.Metadata metadata) {
         final var projectsUrl = dtrackSearchUrl(repo);
         return Uni.createFrom().item(Unchecked.supplier(() -> {
                 metadata.writeToMDC();
@@ -275,12 +278,30 @@ public class OnPullRequestDispatcher extends DispatcherBase {
                 }
                 return check.create();
             }))
-            .onFailure().invoke(failure -> {
+            .replaceWith(false)
+            .onFailure().recoverWithItem(failure -> {
                 metadata.writeToMDC();
+                if (isPermissionDenied(failure)) {
+                    Log.warnf(failure, "Could not set commit %s check run of %s, the app lacks the permission 'Checks: Read and write', writing the commit status instead",
+                        commitSha, repo.getName());
+                    return true;
+                }
                 Log.warnf(failure, "Could not set commit %s check run of %s", commitSha, repo.getName());
-            })
-            .onFailure().recoverWithNull()
-            .replaceWithVoid();
+                return false;
+            });
+    }
+
+    /**
+     * GitHub answers 403 to apps lacking a permission ("Resource not accessible by integration"), but also to exceeded rate limits.
+     */
+    static boolean isPermissionDenied(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpException http && http.getResponseCode() == 403) {
+                var message = String.valueOf(http.getMessage()).toLowerCase(Locale.ROOT);
+                return !message.contains("rate limit");
+            }
+        }
+        return false;
     }
 
     /**

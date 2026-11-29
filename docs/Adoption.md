@@ -51,7 +51,7 @@ Therefor the following settings are required for the GitHub app installation:
 
 ### Permissions
 
-* Checks: Read and Write (check run of pull-requests, usable as a quality gate, see [check run](Analysis.md#check-run); can be switched off by `APP_CHECK_RUN_WRITE_ENABLED=false`, then the permission isn't needed)
+* Checks: Read and Write (check run of pull-requests, usable as a quality gate, see [check run](Analysis.md#check-run); can be switched off by `APP_CHECK_RUN_WRITE_ENABLED=false`, then the permission isn't needed; pull-requests get a commit status instead, which is also the case as long as the permission isn't granted)
 * Commit statuses: Read and Write
 * Contents: Read only
 * Issues: Read and Write (status issue about failing analyses, see [failure reporting](Analysis.md#failure-reporting))

@@ -41,8 +41,8 @@ What happens for such versions:
 * They're not the *latest* version of the project, and their upload doesn't archive any other version: not the default branch's, and not other branches'. With one of the settings on, the upload of the default branch doesn't archive other versions either. Versions of deleted branches (and other outdated versions, e.g. the one of a renamed default branch) are archived by the [housekeeping](Housekeeping.md#rule-archive-deleted-branches) instead. **Enable the scheduled housekeeping** (`APP_HOUSEKEEPING_ENABLED`) along with the analysis of branches, otherwise these versions stay active, which Technolinator warns about on startup.
 * An archived version gets active again with the next upload of its branch.
 * **A commit is uploaded once**: if the version has the commit already (e.g. the branch was pushed and then a pull-request opened for it, or the other way round), the upload is skipped. An upload in progress for the same commit is awaited.
-* Pull-requests are analyzed (with the vulnerability report, commit status, review) by their own event as before, independent of the push. The push of a branch is analyzed and uploaded only, without the vulnerability report. Pull-requests of a pushed branch are therefore not commented on by the push.
-* The commit status of the pushed commit (*Supply Chain Security*) tells that the SBOM is available, or that its creation failed or timed out, like for the default branch (and *running* if `APP_USE_PENDING_COMMIT_STATUS` is set). The status of a pull-request analysis of the same commit, which tells about its vulnerabilities, overwrites it. The other way round, once the pull-request analysis has written its verdict about the vulnerabilities, the push doesn't overwrite it anymore, as it might be required for merging. The Dependency-Track risk score and vulnerabilities are only added to the status of the default branch, and the status issue is for the default branch only.
+* Pull-requests are analyzed (with the vulnerability report, check run or commit status, review) by their own event as before, independent of the push. The push of a branch is analyzed and uploaded only, without the vulnerability report. Pull-requests of a pushed branch are therefore not commented on by the push.
+* The commit status of the pushed commit (*Supply Chain Security*) tells that the SBOM is available, or that its creation failed or timed out, like for the default branch (and *running* if `APP_USE_PENDING_COMMIT_STATUS` is set). If the commit is the head of a pull-request, which tells about its vulnerabilities by its [check run](#check-run) already, the push writes no commit status, so the pull-request shows a single status. A *running* status written by the push before is completed nevertheless, so it doesn't stay. If check runs are switched off (or not permitted), the pull-request analysis writes the commit status, which overwrites the one of the push. The other way round, once the pull-request analysis has written its verdict about the vulnerabilities, the push doesn't overwrite it anymore, as it might be required for merging. The Dependency-Track risk score and vulnerabilities are only added to the status of the default branch, and the status issue is for the default branch only.
 * Tags and deleted branches are never analyzed. Branches of forks are not covered by pushes to the repository, and pull-requests of forks are never uploaded, not even if their head branch is named like the default branch.
 * Can't be combined with `APP_ALWAYS_USE_VERSION_OR_COMMIT_HASH`, Technolinator doesn't start then, as the versions have to be the names of the branches.
 
@@ -87,13 +87,15 @@ The head commit of a pull-request gets a status telling about the vulnerabilitie
 | `failure` | `Analysis failed, vulnerability status unknown`                                        | The SBOM creation or the vulnerability analysis failed                            | Pull-request comment |
 | `failure` | `Analysis timed out, vulnerability status unknown`                                     | The analysis took longer than `APP_ANALYSIS_TIMEOUT`                              | Pull-request comment |
 
-*Pull-request comment* is the comment of Technolinator on the pull-request with the vulnerability report (and the cause of a failure, see [failure reporting](#failure-reporting)). If there is none, e.g. because there was nothing to report, the details link to the projects of the repository in Dependency-Track as well. The [check run](#check-run) links to the same.
+*Pull-request comment* is the comment of Technolinator on the pull-request with the vulnerability report (and the cause of a failure, see [failure reporting](#failure-reporting)). If there is none, e.g. because there was nothing to report, the details link to the projects of the repository in Dependency-Track as well.
 
-The threshold is set globally via `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` (`app.commit_status.vulnerability_threshold`): `critical`, `high` (default), `medium` or `low` is the lowest severity making the status fail. With `none`, pull-requests neither get a commit status nor a check run nor a review requesting changes, and neither do they if pull-requests aren't analysed (`APP_PULL_REQUESTS_ENABLED`). `APP_COMMIT_STATUS_WRITE_ENABLED` switches off the commit status only.
+This is the commit status of pull-requests only if check runs are switched off (`APP_CHECK_RUN_WRITE_ENABLED=false`) or not permitted (see below). Otherwise pull-requests get no commit status but the very same as a [check run](#check-run), so there is a single status on the pull-request.
+
+The threshold is set globally via `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` (`app.commit_status.vulnerability_threshold`): `critical`, `high` (default), `medium` or `low` is the lowest severity making the status fail. With `none`, pull-requests neither get a commit status nor a check run nor a review requesting changes, and neither do they if pull-requests aren't analysed (`APP_PULL_REQUESTS_ENABLED`). `APP_COMMIT_STATUS_WRITE_ENABLED` switches off the commit status, which is the status of pull-requests only if check runs are switched off or not permitted.
 
 ### Check run
 
-Alongside the commit status, the head commit of a pull-request gets a [check run](https://docs.github.com/en/rest/checks/runs) named *Supply Chain Security Gate*, which follows the very same rules: it is written at the same points in time, for the same reasons and with the same threshold, and it is not written where the commit status isn't (see the [quality gate](#quality-gate) for those cases).
+Instead of the commit status, the head commit of a pull-request gets a [check run](https://docs.github.com/en/rest/checks/runs) named *Supply Chain Security Gate*, so there is a single status on the pull-request. It follows the very same rules as described [above](#pull-requests): it is written at the same points in time, for the same reasons and with the same threshold (see the [quality gate](#quality-gate) for the cases it isn't written). If check runs are switched off or not permitted, the commit status is written for pull-requests instead.
 
 | Status        | Conclusion | Title (the same as the description of the commit status)                               | When                                                   |
 |---------------|------------|----------------------------------------------------------------------------------------|--------------------------------------------------------|
@@ -102,17 +104,17 @@ Alongside the commit status, the head commit of a pull-request gets a [check run
 | `completed`   | `failure`  | `Vulnerabilities of severity high or above found: 1 critical, 2 high, 0 medium, 3 low` | There are vulnerabilities at or above the threshold    |
 | `completed`   | `failure`  | `Analysis failed, vulnerability status unknown`, `Analysis timed out, ...`             | The SBOM creation or the vulnerability analysis failed, or took longer than `APP_ANALYSIS_TIMEOUT` |
 
-* Its details link to the same as the commit status, and the text links to the projects of the repository in Dependency-Track.
+* Its details link to the same as described for the commit status, and the text links to the projects of the repository in Dependency-Track.
 * Every state is written as a new check run of the same name on the commit, GitHub takes the latest one into account.
-* It needs the GitHub app permission **Checks: Read and write**, which the commit status doesn't need, see [Adoption](Adoption.md#github-app-requirements). Installations of the app have to accept that permission. Without it, writing the check run fails with an error in the log and doesn't affect the analysis, the commit status and the review. Set `APP_CHECK_RUN_WRITE_ENABLED=false` to not write check runs at all.
-* Its name differs from the context of the commit status on purpose, so a branch protection requires one of them explicitly.
+* It needs the GitHub app permission **Checks: Read and write**, see [Adoption](Adoption.md#github-app-requirements). Installations of the app have to accept that permission. As long as GitHub denies the check run for lack of the permission, the commit status is written instead (logged as a warning), so the pull-request still gets its status. Other failures writing the check run are logged and don't affect the analysis and the review. Set `APP_CHECK_RUN_WRITE_ENABLED=false` to always write the commit status for pull-requests, without trying check runs.
+* Its name differs from the context of the commit status (of the default branch) on purpose, so a branch protection requires one of them explicitly.
 
 ### Quality gate
 
-The check run (as well as the commit status) can be used as a quality gate of a branch protection rule or ruleset: *Require status checks to pass*, then add
+The check run of pull-requests (or their commit status, if check runs are switched off) can be used as a quality gate of a branch protection rule or ruleset: *Require status checks to pass*, then add
 
 * **Supply Chain Security Gate** (check run, source: the GitHub app), or
-* **Supply Chain Security** (commit status)
+* **Supply Chain Security** (commit status, only if check runs are switched off or not permitted)
 
 as required. Pull-requests can't be merged then until the SBOM was created and no vulnerability at or above `APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD` was found; a failed or timed out analysis blocks as well. Select the GitHub app as the source of the required check run, so no other app can satisfy it. GitHub offers a check in the rule only after it has been reported on any commit of the repository.
 
@@ -127,7 +129,7 @@ A required check which is never reported stays *Expected — Waiting for status 
 
 ### Requesting changes
 
-If the analysis of a pull-request finds vulnerabilities at or above the same threshold, Technolinator reviews the pull-request with *Request changes*, stating the number of vulnerabilities per severity and pinned to the analysed commit. The commit status and the check run fail alongside, so a branch protection can require either of them.
+If the analysis of a pull-request finds vulnerabilities at or above the same threshold, Technolinator reviews the pull-request with *Request changes*, stating the number of vulnerabilities per severity and pinned to the analysed commit. The commit status or check run fail alongside, so a branch protection can require it.
 
 * The review is kept while the analysis states the same numbers, and replaced (the old one is dismissed) if they change.
 * Once the analysis doesn't find vulnerabilities at or above the threshold anymore, the review is dismissed, so it doesn't block the merge. If the vulnerabilities can't be determined (the analysis failed or timed out), an existing review stays as it is.
@@ -174,7 +176,7 @@ If an analysis fails for a reason the repository owners can act on (e.g. a broke
   * The issue is assigned to the users listed in the repository's `CODEOWNERS` (individual users only, teams can't be assigned).
   * Repositories with disabled issues are skipped.
   * The commit status of the failed analysis links to the issue (*Details*).
-* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Pull-request comments contain the same, but neither the log nor the instructions to reproduce are shown for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set. The commit status and the check run of the failed analysis link to the comment (*Details*).
+* **Pull-requests:** the status is put into the one Technolinator comment of the pull-request, which is updated with every attempt. It is merged with the vulnerability report, so there is still only one comment. If the analysis succeeds later on, the comment is updated with a short note and stays. Pull-request comments contain the same, but neither the log nor the instructions to reproduce are shown for pull-requests from forks, unless `APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS` is set. The check run (or the commit status, if check runs are switched off) of the failed analysis links to the comment (*Details*).
 
 Repositories analysed as several projects (see `projects` in the [repository config](Repository_Config.md)) fail partially: the report names each failing project and its folder (`Module`), and states how many of the projects were analysed successfully. Only the failing projects are affected and shown in detail.
 

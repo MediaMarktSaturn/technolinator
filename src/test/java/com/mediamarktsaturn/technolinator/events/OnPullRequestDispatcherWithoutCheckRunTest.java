@@ -26,7 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
 /**
- * No check run is written if switched off, e.g. because the GitHub app doesn't have the permission, while the commit status still tells about the vulnerabilities.
+ * Without check run (switched off, e.g. because the GitHub app doesn't have the permission), the commit status is the fallback telling about the vulnerabilities.
  */
 @QuarkusTest
 @GitHubAppTest

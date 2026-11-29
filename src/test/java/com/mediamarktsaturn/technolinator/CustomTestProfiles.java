@@ -40,6 +40,7 @@ public class CustomTestProfiles {
         public Map<String, String> getConfigOverrides() {
             return Map.of(
                 "app.commit_status.vulnerability_threshold", "high",
+                "app.check_run_write.enabled", "false",
                 "app.pull_requests.request_changes.enabled", "false"
             );
         }

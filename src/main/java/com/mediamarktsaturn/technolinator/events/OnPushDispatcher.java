@@ -27,7 +27,10 @@ import org.kohsuke.github.GHRepository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
 /**
@@ -117,21 +120,27 @@ public class OnPushDispatcher extends DispatcherBase {
             metricsPublisher.reportLanguages(repo);
             metricsPublisher.reportAnalysisStart(repoName, "push");
 
+            final var pendingWritten = new AtomicBoolean();
             if (usePendingCommitStatus) {
                 statusCommit(repo, commitSha, defaultBranch, metadata)
                     .chain(statusCommit -> statusCommit
-                        .map(commit -> createGHCommitStatus(commit, repo, GHCommitState.PENDING, null, "SBOM creation running", metadata).replaceWithVoid())
+                        .map(commit -> {
+                            pendingWritten.set(true);
+                            return createGHCommitStatus(commit, repo, GHCommitState.PENDING, null, "SBOM creation running", metadata).replaceWithVoid();
+                        })
                         .orElseGet(() -> Uni.createFrom().voidItem()))
                     // Uni events handled upstream, just need to run pipeline
                     .subscribe().withSubscriber(Commons.NOOP_SUBSCRIBER);
             }
+            // a pending status of the push must not stay, even if a pull-request tells about the commit meanwhile
+            final BooleanSupplier ownStatus = () -> defaultBranch || pendingWritten.get();
 
             final var analysisStartedAt = Instant.now();
             final double analysisStart = System.currentTimeMillis();
             DoubleSupplier duration = () -> System.currentTimeMillis() - analysisStart;
             return Uni.createFrom().deferred(() -> handler.onPush(event, metadata))
                 .ifNoItem().after(analysisTimeout).fail()
-                .chain(outcome -> statusCommit(repo, commitSha, defaultBranch, metadata)
+                .chain(outcome -> statusCommit(repo, commitSha, ownStatus.getAsBoolean(), metadata)
                     .chain(statusCommit -> reportAnalysisResult(outcome.project(), repo, statusCommit, metadata, defaultBranch, outcome.statusIssueUrl())))
                 .onFailure().recoverWithUni(failure -> {
                     metadata.writeToMDC();
@@ -139,7 +148,7 @@ public class OnPushDispatcher extends DispatcherBase {
                     var statusIssueUrl = failure instanceof TimeoutException && defaultBranch
                         ? reportTimeout(repo, metadata, analysisStartedAt, event.config())
                         : Uni.createFrom().item(Optional.<String>empty());
-                    return statusIssueUrl.chain(issueUrl -> statusCommit(repo, commitSha, defaultBranch, metadata)
+                    return statusIssueUrl.chain(issueUrl -> statusCommit(repo, commitSha, ownStatus.getAsBoolean(), metadata)
                         .chain(statusCommit -> reportFailure(repo, statusCommit, failure, issueUrl, metadata)));
                 }).onTermination().invoke(() -> metricsPublisher.reportAnalysisCompletion(repoName, "push"))
                 .onItem().invoke(pushResult -> {
@@ -190,20 +199,24 @@ public class OnPushDispatcher extends DispatcherBase {
 
     /**
      * The commit to write the status of a push analysis to. The pushed commit of a branch other than the default one might be the head of a
-     * pull-request, whose analysis tells about its vulnerabilities by the very same commit status. That one isn't hidden by the push, as it might
-     * be required to merge, so the push writes no status if the latest one is such a verdict. Without knowing the latest status, it's written.
+     * pull-request, whose analysis tells about its vulnerabilities by a check run, or by the very same commit status if check runs are switched off
+     * or denied. The push doesn't add a second status next to the check run, and doesn't hide the verdict of the commit status, as either might be
+     * required to merge. So the push writes no status if the commit has the check run of a pull-request, or if the latest commit status is such
+     * a verdict. Without knowing them, it's written.
+     *
+     * @param ownStatus whether the status is written regardless of pull-requests, which is the case for the default branch
      */
-    Uni<Optional<String>> statusCommit(GHRepository repo, Optional<String> commitSha, boolean defaultBranch, Command.Metadata metadata) {
-        if (defaultBranch || commitSha.isEmpty() || !Boolean.TRUE.equals(enabledCommitStatusWrite)) {
+    Uni<Optional<String>> statusCommit(GHRepository repo, Optional<String> commitSha, boolean ownStatus, Command.Metadata metadata) {
+        if (ownStatus || commitSha.isEmpty() || !Boolean.TRUE.equals(enabledCommitStatusWrite)) {
             return Uni.createFrom().item(commitSha);
         }
         var commit = commitSha.get();
-        return Uni.createFrom().item(Unchecked.supplier(() -> latestStatusDescription(repo, commit)))
-            .map(latest -> {
-                if (latest.filter(VulnerabilityCommitStatus::isVerdict).isPresent()) {
+        return Uni.createFrom().item(Unchecked.supplier(() -> pullRequestStatus(repo, commit, metadata)))
+            .map(pullRequestStatus -> {
+                if (pullRequestStatus.isPresent()) {
                     metadata.writeToMDC();
-                    Log.infof("Not setting the commit status of repo %s commit %s, it tells about the vulnerabilities of a pull-request already: %s",
-                        repo.getFullName(), commit, latest.get());
+                    Log.infof("Not setting the commit status of repo %s commit %s, a pull-request tells about its vulnerabilities already: %s",
+                        repo.getFullName(), commit, pullRequestStatus.get());
                     return Optional.<String>empty();
                 }
                 return commitSha;
@@ -213,6 +226,36 @@ public class OnPushDispatcher extends DispatcherBase {
                 Log.warnf(failure, "Could not read the commit status of repo %s commit %s", repo.getFullName(), commit);
                 return commitSha;
             });
+    }
+
+    /**
+     * Blocking.
+     *
+     * @return what tells about the vulnerabilities of a pull-request for the commit already, empty if there is nothing
+     */
+    private Optional<String> pullRequestStatus(GHRepository repo, String commitSha, Command.Metadata metadata) {
+        if (checkRunWrite && hasPullRequestCheckRun(repo, commitSha, metadata)) {
+            return Optional.of("check run " + VulnerabilityCommitStatus.CHECK_RUN_NAME);
+        }
+        return latestStatusDescription(repo, commitSha).filter(VulnerabilityCommitStatus::isVerdict);
+    }
+
+    /**
+     * Blocking. If the check runs can't be read, e.g. because the app lacks the permission and pull-requests get a commit status therefore,
+     * there is none.
+     */
+    private static boolean hasPullRequestCheckRun(GHRepository repo, String commitSha, Command.Metadata metadata) {
+        try {
+            for (var checkRun : repo.getCheckRuns(commitSha, Map.of("check_name", VulnerabilityCommitStatus.CHECK_RUN_NAME))) {
+                if (VulnerabilityCommitStatus.CHECK_RUN_NAME.equals(checkRun.getName())) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException failure) {
+            metadata.writeToMDC();
+            Log.warnf(failure, "Could not read the check runs of repo %s commit %s", repo.getFullName(), commitSha);
+        }
+        return false;
     }
 
     /**

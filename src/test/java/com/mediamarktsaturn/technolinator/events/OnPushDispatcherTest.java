@@ -20,9 +20,11 @@ import io.smallrye.mutiny.Uni;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.kohsuke.github.GHCheckRun;
 import org.kohsuke.github.GHCommitState;
 import org.kohsuke.github.GHCommitStatus;
 import org.kohsuke.github.GHEvent;
+import org.kohsuke.github.GHException;
 import org.kohsuke.github.GHRepository;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatcher;
@@ -310,6 +312,54 @@ class OnPushDispatcherTest {
         var failing = Mockito.mock(GHRepository.class);
         Mockito.when(failing.listCommitStatuses("sha-1")).thenThrow(new IllegalStateException("GitHub down"));
         assertThat(TestUtil.await(dispatcher.statusCommit(failing, commit, false, metadata))).isEqualTo(commit);
+    }
+
+    @Test
+    void testPushOfOtherBranchAddsNoStatusNextToTheCheckRunOfAPullRequest() {
+        var dispatcher = new OnPushDispatcher();
+        dispatcher.enabledCommitStatusWrite = true;
+        dispatcher.checkRunWrite = true;
+        var metadata = new Command.Metadata("git-ref-1", "repo-name-1", "trace-id-1", Optional.of("sha-1"));
+        var commit = Optional.of("sha-1");
+
+        var checked = withCheckRuns(withLatestStatus("SBOM available"), "ci/build", "Supply Chain Security Gate");
+        assertThat(TestUtil.await(dispatcher.statusCommit(checked, commit, false, metadata))).isEmpty();
+        // the default branch, or a push which wrote a pending status already, always gets its status
+        assertThat(TestUtil.await(dispatcher.statusCommit(checked, commit, true, metadata))).isEqualTo(commit);
+
+        var unchecked = withCheckRuns(withLatestStatus("SBOM available"), "ci/build");
+        assertThat(TestUtil.await(dispatcher.statusCommit(unchecked, commit, false, metadata))).isEqualTo(commit);
+
+        // check runs not readable, e.g. without permission, then the pull-request tells by the commit status
+        var denied = withLatestStatus("Vulnerabilities of severity high or above found: 1 critical, 0 high, 0 medium, 0 low");
+        Mockito.when(denied.getCheckRuns(any(), any())).thenThrow(new GHException("Resource not accessible by integration"));
+        assertThat(TestUtil.await(dispatcher.statusCommit(denied, commit, false, metadata))).isEmpty();
+        var deniedWithoutVerdict = withLatestStatus("SBOM available");
+        Mockito.when(deniedWithoutVerdict.getCheckRuns(any(), any())).thenThrow(new GHException("Resource not accessible by integration"));
+        assertThat(TestUtil.await(dispatcher.statusCommit(deniedWithoutVerdict, commit, false, metadata))).isEqualTo(commit);
+
+        // check runs switched off, pull-requests don't write them
+        dispatcher.checkRunWrite = false;
+        assertThat(TestUtil.await(dispatcher.statusCommit(checked, commit, false, metadata))).isEqualTo(commit);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static GHRepository withCheckRuns(GHRepository repository, String... names) {
+        var checkRuns = java.util.Arrays.stream(names).map(name -> {
+            var checkRun = Mockito.mock(GHCheckRun.class);
+            Mockito.when(checkRun.getName()).thenReturn(name);
+            return checkRun;
+        }).toList();
+        var iterable = Mockito.mock(org.kohsuke.github.PagedIterable.class);
+        Mockito.when(iterable.iterator()).thenAnswer(invocation -> {
+            var iterator = Mockito.mock(org.kohsuke.github.PagedIterator.class);
+            var remaining = new java.util.ArrayDeque<>(checkRuns);
+            Mockito.when(iterator.hasNext()).thenAnswer(i -> !remaining.isEmpty());
+            Mockito.when(iterator.next()).thenAnswer(i -> remaining.poll());
+            return iterator;
+        });
+        Mockito.when(repository.getCheckRuns(Mockito.eq("sha-1"), any())).thenReturn(iterable);
+        return repository;
     }
 
     @Test

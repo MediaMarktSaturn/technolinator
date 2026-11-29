@@ -47,6 +47,13 @@ public abstract class DispatcherBase {
     @ConfigProperty(name = "app.commit_status_write.enabled")
     Boolean enabledCommitStatusWrite;
 
+    /**
+     * Whether pull-requests get a check run instead of a commit status, which needs the permission *Checks: Read and write*.
+     * The commit status is written for pull-requests only if check runs are switched off, or GitHub denies them for lack of the permission.
+     */
+    @ConfigProperty(name = "app.check_run_write.enabled")
+    boolean checkRunWrite;
+
     @ConfigProperty(name = "dtrack.url")
     String dtrackUrl;
 

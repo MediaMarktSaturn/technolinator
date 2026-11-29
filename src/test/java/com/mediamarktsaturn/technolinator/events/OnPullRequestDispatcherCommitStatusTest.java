@@ -16,8 +16,6 @@ import io.quarkus.test.junit.TestProfile;
 import io.smallrye.mutiny.Uni;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.kohsuke.github.GHCheckRun;
-import org.kohsuke.github.GHCheckRunBuilder;
 import org.kohsuke.github.GHCommitState;
 import org.kohsuke.github.GHEvent;
 import org.mockito.Mockito;
@@ -30,11 +28,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
 /**
- * The commit status of the head commit of a pull-request tells about the vulnerabilities found.
+ * The commit status of the head commit of a pull-request tells about the vulnerabilities found, as the fallback if check runs are switched off.
  */
 @QuarkusTest
 @GitHubAppTest
-@TestProfile(CustomTestProfiles.VulnerabilityThresholdHigh.class)
+@TestProfile(CustomTestProfiles.CheckRunWriteDisabled.class)
 class OnPullRequestDispatcherCommitStatusTest {
 
     private static final String HEAD_SHA = "a6361dbb9f9238e858c6b5855ebe8d670a775614";
@@ -154,77 +152,11 @@ class OnPullRequestDispatcherCommitStatusTest {
     }
 
     @Test
-    void tellsPendingAndThenTheVerdictByCheckRunsAlongsideTheCommitStatus() throws IOException {
-        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
-        Mockito.when(handler.onPullRequest(any(), any()))
-            .thenReturn(Uni.createFrom().item(outcome(Optional.of(Result.success(new VulnerabilitySummary(0, 0, 3, 4, 0))))));
-
-        GitHubAppTesting.given()
-            .github(mocks -> Mockito.when(mocks.repository("heubeck/app-test").createCheckRun(any(), any())).thenReturn(checkRun))
-            .when()
-            .payloadFromClasspath("/events/pull_request_opened.json")
-            .event(GHEvent.PULL_REQUEST)
-            .then()
-            .github(mocks -> await().untilAsserted(() -> {
-                var repository = mocks.repository("heubeck/app-test");
-                Mockito.verify(repository, Mockito.times(2)).createCheckRun("Supply Chain Security Gate", HEAD_SHA);
-                var inOrder = Mockito.inOrder(checkRun);
-                inOrder.verify(checkRun).withStatus(GHCheckRun.Status.IN_PROGRESS);
-                inOrder.verify(checkRun).withStatus(GHCheckRun.Status.COMPLETED);
-                inOrder.verify(checkRun).withConclusion(GHCheckRun.Conclusion.SUCCESS);
-                Mockito.verify(checkRun, Mockito.times(2)).create();
-            }));
-    }
-
-    @Test
-    void failsTheCheckRunIfVulnerabilitiesReachTheThreshold() throws IOException {
-        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
-        Mockito.when(handler.onPullRequest(any(), any()))
-            .thenReturn(Uni.createFrom().item(outcome(Optional.of(Result.success(new VulnerabilitySummary(1, 0, 0, 0, 0))))));
-
-        GitHubAppTesting.given()
-            .github(mocks -> Mockito.when(mocks.repository("heubeck/app-test").createCheckRun(any(), any())).thenReturn(checkRun))
-            .when()
-            .payloadFromClasspath("/events/pull_request_opened.json")
-            .event(GHEvent.PULL_REQUEST)
-            .then()
-            .github(mocks -> await().untilAsserted(() -> {
-                Mockito.verify(checkRun).withConclusion(GHCheckRun.Conclusion.FAILURE);
-                Mockito.verify(checkRun, Mockito.never()).withConclusion(GHCheckRun.Conclusion.SUCCESS);
-            }));
-    }
-
-    @Test
-    void failsTheCheckRunIfTheAnalysisBreaks() throws IOException {
-        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
-        Mockito.when(handler.onPullRequest(any(), any()))
-            .thenReturn(Uni.createFrom().failure(new IllegalStateException("broken")));
-
-        GitHubAppTesting.given()
-            .github(mocks -> Mockito.when(mocks.repository("heubeck/app-test").createCheckRun(any(), any())).thenReturn(checkRun))
-            .when()
-            .payloadFromClasspath("/events/pull_request_opened.json")
-            .event(GHEvent.PULL_REQUEST)
-            .then()
-            .github(mocks -> await().untilAsserted(() -> Mockito.verify(checkRun).withConclusion(GHCheckRun.Conclusion.FAILURE)));
-    }
-
-    @Test
     void linksToTheCommentOfThePullRequestIfVulnerabilitiesReachTheThreshold() throws IOException {
-        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
         Mockito.when(handler.onPullRequest(any(), any()))
             .thenReturn(Uni.createFrom().item(outcome(Optional.of(Result.success(new VulnerabilitySummary(1, 0, 0, 0, 0))))));
 
-        GitHubAppTesting.given()
-            .github(mocks -> Mockito.when(mocks.repository("heubeck/app-test").createCheckRun(any(), any())).thenReturn(checkRun))
-            .when()
-            .payloadFromClasspath("/events/pull_request_opened.json")
-            .event(GHEvent.PULL_REQUEST)
-            .then()
-            .github(mocks -> await().untilAsserted(() -> {
-                Mockito.verify(mocks.repository("heubeck/app-test")).createCommitStatus(eq(HEAD_SHA), eq(GHCommitState.FAILURE), eq(COMMENT_URL), any(), eq(CONTEXT));
-                Mockito.verify(checkRun).withDetailsURL(COMMENT_URL);
-            }));
+        openPullRequestAnd(repository -> Mockito.verify(repository).createCommitStatus(eq(HEAD_SHA), eq(GHCommitState.FAILURE), eq(COMMENT_URL), any(), eq(CONTEXT)));
     }
 
     @Test
