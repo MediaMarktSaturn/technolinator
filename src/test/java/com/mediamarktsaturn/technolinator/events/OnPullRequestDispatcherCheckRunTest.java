@@ -134,6 +134,41 @@ class OnPullRequestDispatcherCheckRunTest {
     }
 
     @Test
+    void linksToTheCommentOfThePullRequestIfTheAnalysisBreaks() throws IOException {
+        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
+        Mockito.when(handler.onPullRequest(any(), any()))
+            .thenReturn(Uni.createFrom().failure(new IllegalStateException("broken")));
+
+        openPullRequestAnd(checkRun, repository -> Mockito.verify(checkRun).withDetailsURL(COMMENT_URL));
+    }
+
+    @Test
+    void linksToTheCommentOfThePullRequestIfTheSbomCreationFails() throws IOException {
+        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
+        Mockito.when(handler.onPullRequest(any(), any()))
+            .thenReturn(Uni.createFrom().item(outcome(Optional.of(Result.failure(new IllegalStateException("cdxgen failed"))))));
+
+        openPullRequestAnd(checkRun, repository -> {
+            Mockito.verify(checkRun).withConclusion(GHCheckRun.Conclusion.FAILURE);
+            Mockito.verify(checkRun).withDetailsURL(COMMENT_URL);
+        });
+    }
+
+    @Test
+    void doesNotLinkToDependencyTrackIfTheAnalysisBreaksWithoutComment() throws IOException {
+        var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
+        Mockito.when(failureReporter.pullRequestCommentUrl(any())).thenReturn(Optional.empty());
+        Mockito.when(handler.onPullRequest(any(), any()))
+            .thenReturn(Uni.createFrom().failure(new IllegalStateException("broken")));
+
+        openPullRequestAnd(checkRun, repository -> {
+            Mockito.verify(checkRun).withConclusion(GHCheckRun.Conclusion.FAILURE);
+            // only the pending check run links to Dependency-Track
+            Mockito.verify(checkRun, Mockito.times(1)).withDetailsURL(any());
+        });
+    }
+
+    @Test
     void writesTheCommitStatusInsteadIfTheCheckRunIsNotPermitted() throws IOException {
         var checkRun = Mockito.mock(GHCheckRunBuilder.class, Mockito.RETURNS_SELF);
         Mockito.when(checkRun.create()).thenThrow(forbidden("Resource not accessible by integration"));

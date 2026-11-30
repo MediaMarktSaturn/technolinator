@@ -242,11 +242,12 @@ public class OnPullRequestDispatcher extends DispatcherBase {
 
     /**
      * Where the commit status and the check run link to: the comment of Technolinator on the pull-request if the analysis failed or found
-     * vulnerabilities at or above the threshold, as it tells about them, the projects of the repository in Dependency-Track otherwise,
-     * and also if there is no comment. Never fails.
+     * vulnerabilities at or above the threshold, as it tells about them, the projects of the repository in Dependency-Track otherwise.
+     * If there is no comment, the projects are linked as well, except for a failed analysis: nothing in Dependency-Track tells about it,
+     * so there is no link then, like for the commit status of a push. Never fails.
      */
     private Uni<String> detailsUrl(GHRepository repo, GHPullRequest pullRequest, VulnerabilityCommitStatus status, Command.Metadata metadata) {
-        final var projectsUrl = dtrackSearchUrl(repo);
+        final var projectsUrl = status.analysisFailed() ? null : dtrackSearchUrl(repo);
         if (status.state() != GHCommitState.FAILURE || failureReporter == null) {
             return Uni.createFrom().item(projectsUrl);
         }
@@ -265,7 +266,7 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      * @return whether GitHub denied the check run because the app lacks the permission *Checks: Read and write*
      */
     private Uni<Boolean> writeCheckRun(GHRepository repo, String commitSha, VulnerabilityCommitStatus status, String detailsUrl, Command.Metadata metadata) {
-        final var projectsUrl = dtrackSearchUrl(repo);
+        final var projectsUrl = status.analysisFailed() ? null : dtrackSearchUrl(repo);
         return Uni.createFrom().item(Unchecked.supplier(() -> {
                 metadata.writeToMDC();
                 Log.infof("Setting repo %s commit %s check run to %s", repo.getUrl(), commitSha, status.checkRunStatus());
