@@ -39,6 +39,7 @@ public final class StatusReportRenderer {
     static final int MAX_INLINE_LENGTH = 500;
     static final int MAX_ENV_VALUE_LENGTH = 300;
     static final int MAX_ENV_LENGTH = 4_000;
+    static final int MAX_PREPARE_SCRIPT_LENGTH = 5_000;
     static final int MAX_TITLE_LENGTH = 256;
     /**
      * Space of a failure comment which is guaranteed for the other content, which is the vulnerability report.
@@ -48,7 +49,7 @@ public final class StatusReportRenderer {
     /**
      * What the details of a failure need besides the excerpt: the project, the command, the notes and the instructions to reproduce it.
      */
-    private static final int FAILURE_OVERHEAD = 7_000;
+    private static final int FAILURE_OVERHEAD = 12_000;
 
     private static final String TICK = "\u0060";
     private static final Pattern BACKTICK_RUN = Pattern.compile("\u0060+");
@@ -287,9 +288,6 @@ public final class StatusReportRenderer {
             if (!isBlank(failure.location())) {
                 result.append("**Module:** ").append(code(failure.location())).append("\n\n");
             }
-            if (failure.exitCode() != null) {
-                result.append("**Exit code:** ").append(code(String.valueOf(failure.exitCode()))).append("\n\n");
-            }
             if (!isBlank(failure.command())) {
                 result.append("**Command:** ").append(code(failure.command())).append("\n\n");
             }
@@ -336,7 +334,7 @@ public final class StatusReportRenderer {
             script.append("\n# ").append(step++).append(". what Technolinator removes from the analysed folder beforehand\n");
             script.append("rm -rf -- ").append(excludes.stream().map(StatusReportRenderer::shellQuote).collect(Collectors.joining(" "))).append('\n');
         }
-        script.append("\n# ").append(step++).append(". the environment of cdxgen, secrets are masked, set your own values where needed\n");
+        script.append("\n# ").append(step++).append(". the environment passed to cdxgen, secrets are masked, set your own values where needed\n");
         var variables = failure.environment().entrySet().stream()
             .filter(v -> ENV_NAME.matcher(v.getKey()).matches() && !HIDDEN_ENV_NAMES.contains(v.getKey()))
             .toList();
@@ -358,15 +356,40 @@ public final class StatusReportRenderer {
         if (shown < variables.size()) {
             script.append("# ... and ").append(variables.size() - shown).append(" more variables not shown\n");
         }
+        if (failure.prepareScript() != null) {
+            appendPrepareScript(script, step++, failure.prepareScript());
+        }
         script.append("\n# ").append(step).append(". cdxgen\n").append(shellCommand(failure.command())).append('\n');
 
         return "<details>\n<summary>Reproduce locally</summary>\n\n"
-            + "Technolinator runs [cdxgen](https://github.com/CycloneDX/cdxgen) in a clean checkout, with exactly the environment below "
-            + "(plus a `PATH` to the tools it ships, which isn't shown) and nothing else inherited. "
+            + "Technolinator runs [cdxgen](https://github.com/CycloneDX/cdxgen) in a clean checkout, with the environment below "
+            + "on top of a minimal one (e.g. `PATH`, `HOME` and the locations of the tools it ships, which aren't shown). "
             + "To see the failure yourself, install cdxgen and the build tools the repository needs, "
             + "see [the tools Technolinator uses](" + TOOLS_DOCS_URL + "), "
-            + "and do the following, adjusting what depends on your machine (e.g. `HOME`, `JAVA_HOME`):\n\n"
+            + "and do the following, adjusting what depends on your machine (e.g. `JAVA_HOME`):\n\n"
             + fenced(script.toString().stripTrailing()) + "\n\n</details>\n\n";
+    }
+
+    /**
+     * The {@code prepare} script of the repository configuration, run by Technolinator in the analysed folder ahead of cdxgen.
+     * What it writes to {@code $TECHNOLINATOR_ENV} is added to the environment of cdxgen afterwards.
+     */
+    private static void appendPrepareScript(StringBuilder script, int step, String content) {
+        script.append("\n# ").append(step).append(". the prepare script of the repository configuration\n");
+        if (content.length() > MAX_PREPARE_SCRIPT_LENGTH) {
+            script.append("# too long to be shown here, run the one of .github/technolinator.yml and continue with the next step\n");
+            return;
+        }
+        var delimiter = "TECHNOLINATOR_PREPARE";
+        while (content.contains(delimiter)) {
+            delimiter += "_";
+        }
+        script.append("export TECHNOLINATOR_SCRATCH=\"$(mktemp -d)\" TECHNOLINATOR_ENV=\"$(mktemp)\"\n");
+        script.append("bash -euo pipefail - <<'").append(delimiter).append("'\n");
+        script.append(content.stripTrailing()).append('\n');
+        script.append(delimiter).append('\n');
+        script.append("# variables written to $TECHNOLINATOR_ENV by the script are passed to cdxgen\n");
+        script.append("while IFS='=' read -r name value; do case \"$name\" in ''|'#'*) ;; *) export \"$name=$value\" ;; esac; done < \"$TECHNOLINATOR_ENV\"\n");
     }
 
     /**

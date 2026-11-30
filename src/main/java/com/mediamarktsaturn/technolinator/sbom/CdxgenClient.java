@@ -354,8 +354,26 @@ public class CdxgenClient {
             // what is needed to run the very same command again, e.g. to find out why it fails
             .map(result -> result instanceof ProcessHandler.ProcessResult.Failure(var lines, var exitCode, var cause)
                 && cause instanceof ProcessFailedException pfe
-                ? new ProcessHandler.ProcessResult.Failure(lines, exitCode, pfe.withReproduction(env, cmd.excludeFiles()))
+                ? new ProcessHandler.ProcessResult.Failure(lines, exitCode, pfe.withReproduction(
+                    passedEnvironment(System.getenv(), inheritedEnvNames(), cmd.environment(), env),
+                    cmd.excludeFiles(),
+                    cmd.prepare() == null ? null : cmd.prepare().script()))
                 : result);
+    }
+
+    /**
+     * The part of the environment of cdxgen that Technolinator sets on purpose (defaults, repository configuration like the JDK,
+     * variables handed over by a {@code prepare} script), without what is merely inherited from Technolinators own environment.
+     */
+    static Map<String, String> passedEnvironment(Map<String, String> parentEnv, List<String> inherited, Map<String, String> explicit, Map<String, String> env) {
+        var base = ChildEnvironment.inherited(parentEnv, inherited);
+        var result = new HashMap<String, String>();
+        env.forEach((name, value) -> {
+            if (explicit.containsKey(name) || !Objects.equals(base.get(name), value)) {
+                result.put(name, value);
+            }
+        });
+        return result;
     }
 
     /**

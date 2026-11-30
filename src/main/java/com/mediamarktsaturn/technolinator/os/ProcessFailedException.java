@@ -20,6 +20,7 @@ public class ProcessFailedException extends Exception {
     private final List<String> notes;
     private final Map<String, String> environment;
     private final List<String> excludes;
+    private final String prepareScript;
 
     public ProcessFailedException(String command, Integer exitCode, List<String> outputLines) {
         this(command, exitCode, outputLines, null);
@@ -30,11 +31,11 @@ public class ProcessFailedException extends Exception {
     }
 
     public ProcessFailedException(String command, Integer exitCode, List<String> outputLines, String projectName, String location) {
-        this(command, exitCode, outputLines, projectName, location, List.of(), Map.of(), List.of());
+        this(command, exitCode, outputLines, projectName, location, List.of(), Map.of(), List.of(), null);
     }
 
     private ProcessFailedException(String command, Integer exitCode, List<String> outputLines, String projectName, String location,
-                                   List<String> notes, Map<String, String> environment, List<String> excludes) {
+                                   List<String> notes, Map<String, String> environment, List<String> excludes, String prepareScript) {
         super(command + " exited with " + exitCode);
         this.command = command;
         this.exitCode = exitCode;
@@ -44,6 +45,7 @@ public class ProcessFailedException extends Exception {
         this.notes = List.copyOf(notes);
         this.environment = Map.copyOf(environment);
         this.excludes = List.copyOf(excludes);
+        this.prepareScript = prepareScript;
     }
 
     public String command() {
@@ -83,7 +85,7 @@ public class ProcessFailedException extends Exception {
     }
 
     /**
-     * @return the complete environment the failed command ran with, <b>including secrets</b>; empty if unknown.
+     * @return the environment Technolinator passed to the failed command, <b>including secrets</b>; empty if unknown.
      * Must be masked before it's shown anywhere.
      */
     public Map<String, String> environment() {
@@ -97,32 +99,44 @@ public class ProcessFailedException extends Exception {
         return excludes;
     }
 
+    /**
+     * @return the content of the {@code prepare} script that ran ahead of the command, null if there was none
+     */
+    public String prepareScript() {
+        return prepareScript;
+    }
+
     public ProcessFailedException withProjectName(String projectName) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes, prepareScript);
     }
 
     public ProcessFailedException withProject(String projectName, String location) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes, prepareScript);
     }
 
     public ProcessFailedException withNote(String note) {
         var all = new ArrayList<>(notes);
         all.add(note);
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, all, environment, excludes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, all, environment, excludes, prepareScript);
     }
 
     /**
-     * @param environment the complete environment the command ran with
-     * @param excludes    what was removed from the analysed folder beforehand
+     * @param environment   the environment Technolinator passed to the command, <b>including secrets</b>
+     * @param excludes      what was removed from the analysed folder beforehand
+     * @param prepareScript the content of the {@code prepare} script that ran beforehand, null if there was none
      */
+    public ProcessFailedException withReproduction(Map<String, String> environment, List<String> excludes, String prepareScript) {
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes, prepareScript);
+    }
+
     public ProcessFailedException withReproduction(Map<String, String> environment, List<String> excludes) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
+        return withReproduction(environment, excludes, null);
     }
 
     /**
      * @return the same failure, but attributed to another command
      */
     public ProcessFailedException withCommand(String command) {
-        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes);
+        return new ProcessFailedException(command, exitCode, outputLines, projectName, location, notes, environment, excludes, prepareScript);
     }
 }

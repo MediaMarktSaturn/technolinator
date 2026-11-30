@@ -80,6 +80,7 @@ public record FailureReport(
      * @param location    the analysed folder relative to the repository root, empty for the root itself or if unknown
      * @param environment the environment the command ran with, sorted by name and <b>already masked</b>; empty if unknown or not worth telling
      * @param excludes    files and folders removed from the analysed folder before the command ran, relative to it; empty if unknown
+     * @param prepareScript the content of the {@code prepare} script that ran ahead of the command, <b>already redacted</b>; null if there was none
      */
     public record ToolFailure(
         String project,
@@ -91,13 +92,29 @@ public record FailureReport(
         FailureKind kind,
         String location,
         SortedMap<String, String> environment,
-        List<String> excludes
+        List<String> excludes,
+        String prepareScript
     ) {
 
         public ToolFailure {
             notes = notes == null ? List.of() : List.copyOf(notes);
             environment = environment == null ? Collections.emptySortedMap() : Collections.unmodifiableSortedMap(new TreeMap<>(environment));
             excludes = excludes == null ? List.of() : List.copyOf(excludes);
+        }
+
+        public ToolFailure(
+            String project,
+            String command,
+            Integer exitCode,
+            List<String> notes,
+            String excerpt,
+            String errorHash,
+            FailureKind kind,
+            String location,
+            SortedMap<String, String> environment,
+            List<String> excludes
+        ) {
+            this(project, command, exitCode, notes, excerpt, errorHash, kind, location, environment, excludes, null);
         }
 
         public ToolFailure(

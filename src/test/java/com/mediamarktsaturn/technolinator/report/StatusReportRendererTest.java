@@ -31,7 +31,7 @@ class StatusReportRendererTest {
             .contains("/commit/sha-")
             .contains("trace01")
             .doesNotContain("Key error")
-            .contains("**Exit code:** `1`")
+            .doesNotContain("Exit code")
             .doesNotContain("What happened")
             .doesNotContain("How to fix")
             .doesNotContain("probably")
@@ -185,7 +185,7 @@ class StatusReportRendererTest {
             .contains("git checkout 'sha1'")
             .contains("# 2. the folder which is analysed\ncd 'services/importer'")
             .contains("# 3. what Technolinator removes from the analysed folder beforehand\nrm -rf -- '.github' 'mvnw' 'docs/it'\\''s'")
-            .contains("# 4. the environment of cdxgen")
+            .contains("# 4. the environment passed to cdxgen")
             .contains("export GITHUB_TOKEN='***'")
             .contains("export MVN_ARGS='-B -ntp'")
             .contains("export JAVA_HOME='/opt/it'\\''s'")
@@ -208,7 +208,45 @@ class StatusReportRendererTest {
     void noStepForFolderOrExcludesIfThereAreNone() {
         var body = StatusReportRenderer.issueBody(report(T0, "sha1", TestReports.failureWithEnvironment("shop", "", ENVIRONMENT)), T0, List.of());
 
-        assertThat(body).contains("# 2. the environment of cdxgen").contains("# 3. cdxgen").doesNotContain("rm -rf");
+        assertThat(body).contains("# 2. the environment passed to cdxgen").contains("# 3. cdxgen").doesNotContain("rm -rf").doesNotContain("prepare script");
+    }
+
+    @Test
+    void prepareScriptIsRunAheadOfCdxgen() {
+        var base = TestReports.failureWithEnvironment("shop", "", ENVIRONMENT);
+        var script = "echo \"preparing\"\nmvn -q install\n";
+        var failure = new FailureReport.ToolFailure(base.project(), base.command(), base.exitCode(), base.notes(), base.excerpt(), base.errorHash(),
+            base.kind(), base.location(), base.environment(), base.excludes(), script);
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", failure), T0, List.of());
+
+        assertThat(body).contains("# 3. the prepare script of the repository configuration")
+            .contains("bash -euo pipefail - <<'TECHNOLINATOR_PREPARE'\necho \"preparing\"\nmvn -q install\nTECHNOLINATOR_PREPARE\n")
+            .contains("# 4. cdxgen");
+        assertThat(body.indexOf("export JAVA_HOME")).isLessThan(body.indexOf("export TECHNOLINATOR_SCRATCH"));
+        assertThat(body.indexOf("<<'TECHNOLINATOR_PREPARE'")).isLessThan(body.lastIndexOf("cdxgen --spec-version"));
+    }
+
+    @Test
+    void prepareScriptCannotEndTheHeredocEarly() {
+        var base = TestReports.failureWithEnvironment("shop", "", ENVIRONMENT);
+        var failure = new FailureReport.ToolFailure(base.project(), base.command(), base.exitCode(), base.notes(), base.excerpt(), base.errorHash(),
+            base.kind(), base.location(), base.environment(), base.excludes(), "echo hi\nTECHNOLINATOR_PREPARE\necho ho");
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", failure), T0, List.of());
+
+        assertThat(body).contains("<<'TECHNOLINATOR_PREPARE_'").contains("echo ho\nTECHNOLINATOR_PREPARE_\n");
+    }
+
+    @Test
+    void hugePrepareScriptIsNotShown() {
+        var base = TestReports.failureWithEnvironment("shop", "", ENVIRONMENT);
+        var failure = new FailureReport.ToolFailure(base.project(), base.command(), base.exitCode(), base.notes(), base.excerpt(), base.errorHash(),
+            base.kind(), base.location(), base.environment(), base.excludes(), "echo x\n".repeat(StatusReportRenderer.MAX_PREPARE_SCRIPT_LENGTH));
+
+        var body = StatusReportRenderer.issueBody(report(T0, "sha1", failure), T0, List.of());
+
+        assertThat(body).contains("the prepare script of the repository configuration").contains("too long to be shown here").doesNotContain("echo x");
     }
 
     @Test

@@ -282,6 +282,7 @@ public class FailureReporter {
         List<String> notes = List.of();
         SortedMap<String, String> environment = null;
         List<String> excludes = null;
+        String prepareScript = null;
         if (cause instanceof ProcessFailedException process) {
             if (process.projectName() != null && !process.projectName().isBlank()) {
                 project = process.projectName();
@@ -298,12 +299,13 @@ public class FailureReporter {
             if (!CdxgenClient.PREPARE_COMMAND.equals(process.command())) {
                 environment = redactor.maskEnvironment(process.environment());
                 excludes = process.excludes();
+                prepareScript = redactor.redact(process.prepareScript());
             }
         }
         if (!c.note().isBlank()) {
             notes = Stream.concat(Stream.of(c.note()), notes.stream()).toList();
         }
-        return new FailureReport.ToolFailure(project, command, exitCode, notes, excerpt, c.errorHash(), c.kind(), location, environment, excludes);
+        return new FailureReport.ToolFailure(project, command, exitCode, notes, excerpt, c.errorHash(), c.kind(), location, environment, excludes, prepareScript);
     }
 
     private static FailureReport buildReport(Context ctx, List<FailureReport.ToolFailure> failures, FailureReport.Scope scope) {
