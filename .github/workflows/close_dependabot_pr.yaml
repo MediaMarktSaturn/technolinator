@@ -21,6 +21,10 @@ jobs:
       pull-requests: write # comment on and close the PR
     if: ${{ github.actor == 'dependabot[bot]' }}
     steps:
-      - uses: superbrothers/close-pull-request@9c18513d320d7b2c7185fb93396d0c664d5d8448 # v3.1.2
-        with:
-          comment: "@dependabot ignore this dependency"
+      - name: "Comment and close PR"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr close "$PR_NUMBER" --comment "@dependabot ignore this dependency"
