@@ -28,6 +28,15 @@
     "maven",
     "custom.regex"
   ],
+  "packageRules": [
+    {
+      "description": "Lookups fail with no-result for this action (likely an IP allow list on the ScalableCapital org). Therefore, update this manually.",
+      "matchPackageNames": [
+        "ScalableCapital/action-surefire-report"
+      ],
+      "enabled": false
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",
