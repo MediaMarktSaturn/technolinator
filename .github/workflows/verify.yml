@@ -14,7 +14,7 @@ env:
   GRYPE_VERSION: 'v0.122.1'
   SBOMQS_VERSION: 'v2.1.4'
   DEPSCAN_VERSION: 'v6.3.2'
-  NYDUS_VERSION: '2.4.6'
+  NYDUS_VERSION: '2.4.7'
   java_version: '25'
   node_version: '26'
   mvn_parameter: '-B -ntp'
