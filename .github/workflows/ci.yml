@@ -78,6 +78,7 @@ jobs:
     permissions:
       contents: write # semantic-release: create tag and GitHub release
       packages: write # push images to ghcr.io
+      checks: write # action-surefire-report creates check-runs
     needs: preparation
     if: needs.preparation.outputs.has_changes == 'true'
     steps:
@@ -149,7 +150,7 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           fail_if_no_tests: false
-          create_check: false
+          check_name: CI Test Report
 
       - name: Sanity versions
         env:
