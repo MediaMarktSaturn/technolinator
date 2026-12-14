@@ -60,8 +60,8 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      * Severity from which vulnerabilities fail the commit status of a pull-request, or {@value VulnerabilitySummary#NO_THRESHOLD}.
      * The default applies if the dispatcher isn't created by the container.
      */
-    @ConfigProperty(name = "app.commit_status.vulnerability_threshold")
-    String vulnerabilityThresholdConfig = "high";
+    @ConfigProperty(name = "app.commit_status.vulnerability_threshold", defaultValue =  "high")
+    String vulnerabilityThresholdConfig;
 
     @Inject
     GitHubConfigFileProvider configFileProvider;
@@ -241,11 +241,10 @@ public class OnPullRequestDispatcher extends DispatcherBase {
     }
 
     /**
-     * @param url            where the commit status and the check run link to, may be null
-     * @param commentMissing whether Technolinator was looked for a comment on the pull-request to link to, but has none
+     * @param url        where the commit status and the check run link to, may be null
+     * @param hasComment true if Technolinator has a comment to link the pull-request to. Otherwise, false.
      */
-    private record DetailsLink(String url, boolean commentMissing) {
-    }
+    private record DetailsLink(String url, boolean hasComment) {}
 
     /**
      * Where the commit status and the check run link to: the comment of Technolinator on the pull-request if the analysis failed or found
@@ -256,15 +255,15 @@ public class OnPullRequestDispatcher extends DispatcherBase {
     private Uni<DetailsLink> detailsLink(GHRepository repo, GHPullRequest pullRequest, VulnerabilityCommitStatus status, Command.Metadata metadata) {
         final var projectsUrl = status.analysisFailed() ? null : dtrackSearchUrl(repo);
         if (status.state() != GHCommitState.FAILURE || failureReporter == null) {
-            return Uni.createFrom().item(new DetailsLink(projectsUrl, false));
+            return Uni.createFrom().item(new DetailsLink(projectsUrl, true));
         }
         return Uni.createFrom().item(Unchecked.supplier(() -> failureReporter.pullRequestCommentUrl(pullRequest)
-                .map(commentUrl -> new DetailsLink(commentUrl, false))
-                .orElseGet(() -> new DetailsLink(projectsUrl, true))))
+                .map(commentUrl -> new DetailsLink(commentUrl, true))
+                .orElseGet(() -> new DetailsLink(projectsUrl, false))))
             .onFailure().recoverWithItem(failure -> {
                 metadata.writeToMDC();
                 Log.warnf(failure, "Could not find the comment of pull-request %s to link to", pullRequest.getHtmlUrl());
-                return new DetailsLink(projectsUrl, false);
+                return new DetailsLink(projectsUrl, true);
             });
     }
 
@@ -281,7 +280,7 @@ public class OnPullRequestDispatcher extends DispatcherBase {
                 Log.infof("Setting repo %s commit %s check run to %s", repo.getUrl(), commitSha, status.checkRunStatus());
                 var check = repo.createCheckRun(VulnerabilityCommitStatus.CHECK_RUN_NAME, commitSha)
                     .withStatus(status.checkRunStatus())
-                    .add(new GHCheckRunBuilder.Output(status.description(), status.checkRunSummary(projectsUrl, link.commentMissing())));
+                    .add(new GHCheckRunBuilder.Output(status.description(), status.checkRunSummary(projectsUrl, link.hasComment())));
                 status.checkRunConclusion().ifPresent(check::withConclusion);
                 if (link.url() != null) {
                     check.withDetailsURL(link.url());

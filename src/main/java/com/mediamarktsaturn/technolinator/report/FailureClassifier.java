@@ -53,7 +53,6 @@ public final class FailureClassifier {
             case CHECKOUT -> infrastructure("git", cause);
             case UPLOAD -> infrastructure("dependency-track", cause);
             case SBOM_GENERATION -> classifySbomGeneration(cause, redaction);
-            // the report is created from the SBOM by Technolinator's own tooling, nothing the repository can fix
             case VULNERABILITY_REPORT -> infrastructure(reportTool(cause), cause);
         };
     }

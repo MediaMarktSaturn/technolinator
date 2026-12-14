@@ -210,8 +210,11 @@ public class FailureReporter {
         }
     }
 
-    private Evaluation doEvaluate(Context ctx, List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, boolean checkoutFailed,
-                                  Optional<Result<Project>> uploadResult, List<Result<VulnerabilityReporting.VulnerabilityReport>> reportResults) {
+    private Evaluation doEvaluate(Context ctx,
+                                  List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults,
+                                  boolean checkoutFailed,
+                                  Optional<Result<Project>> uploadResult,
+                                  List<Result<VulnerabilityReporting.VulnerabilityReport>> reportResults) {
         var causes = new ArrayList<Throwable>();
         var stages = new ArrayList<FailureStage>();
         for (var result : sbomResults) {

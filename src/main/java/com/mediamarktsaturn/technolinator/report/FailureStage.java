@@ -7,5 +7,9 @@ public enum FailureStage {
     CHECKOUT,
     SBOM_GENERATION,
     UPLOAD,
+
+    /**
+     * The report couldn't be created from the SBOM by Technolinator's own tooling, nothing the repository can fix.
+     */
     VULNERABILITY_REPORT
 }
