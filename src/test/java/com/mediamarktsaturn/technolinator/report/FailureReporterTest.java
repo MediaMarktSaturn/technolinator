@@ -6,6 +6,7 @@ import com.mediamarktsaturn.technolinator.git.TechnolinatorConfig;
 import com.mediamarktsaturn.technolinator.os.ProcessFailedException;
 import com.mediamarktsaturn.technolinator.sbom.CdxgenClient;
 import com.mediamarktsaturn.technolinator.sbom.Project;
+import com.mediamarktsaturn.technolinator.sbom.VulnerabilityReporting;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -198,6 +199,18 @@ class FailureReporterTest {
 
         assertThat(evaluation.verdict()).isEqualTo(Verdict.FAILED);
         assertThat(evaluation.report().failures()).hasSize(1);
+    }
+
+    @Test
+    void failedVulnerabilityReportIsInconclusiveAndNotReported() {
+        var yield = Result.success(CdxgenClient.SBOMGenerationResult.yield(null, List.of(), null, "backend"));
+        var depscan = Result.<VulnerabilityReporting.VulnerabilityReport>failure(
+            new ProcessFailedException("depscan --bom sbom.json", 1, List.of("TypeError: '<' not supported between instances of 'str' and 'float'")));
+
+        var evaluation = on().evaluate(ctx(), List.of(yield), false, Optional.empty(), List.of(depscan));
+
+        assertThat(evaluation.verdict()).isEqualTo(Verdict.INCONCLUSIVE);
+        assertThat(evaluation.report()).isNull();
     }
 
     @Test

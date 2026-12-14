@@ -88,6 +88,15 @@ class FailureClassifierTest {
     }
 
     @Test
+    void vulnerabilityReportFailuresAreInfrastructureOfTheFailingTool() {
+        var result = FailureClassifier.classify(FailureStage.VULNERABILITY_REPORT,
+            new ProcessFailedException("depscan --no-banner --bom sbom.json", 1, List.of("TypeError: boom")));
+
+        assertThat(result.kind()).isEqualTo(FailureKind.INFRASTRUCTURE);
+        assertThat(result.tool()).isEqualTo("depscan");
+    }
+
+    @Test
     void unknownExceptionsAreInfrastructure() {
         var result = FailureClassifier.classify(FailureStage.SBOM_GENERATION, new IllegalStateException("bug"));
 

@@ -6,5 +6,6 @@ package com.mediamarktsaturn.technolinator.report;
 public enum FailureStage {
     CHECKOUT,
     SBOM_GENERATION,
-    UPLOAD
+    UPLOAD,
+    VULNERABILITY_REPORT
 }
