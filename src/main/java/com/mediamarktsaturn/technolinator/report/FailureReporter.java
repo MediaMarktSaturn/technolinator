@@ -6,6 +6,7 @@ import com.mediamarktsaturn.technolinator.git.TechnolinatorConfig;
 import com.mediamarktsaturn.technolinator.os.ProcessFailedException;
 import com.mediamarktsaturn.technolinator.sbom.CdxgenClient;
 import com.mediamarktsaturn.technolinator.sbom.Project;
+import com.mediamarktsaturn.technolinator.sbom.VulnerabilityReporting;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
 import io.quarkus.logging.Log;
@@ -183,11 +184,25 @@ public class FailureReporter {
         boolean checkoutFailed,
         Optional<Result<Project>> uploadResult
     ) {
+        return evaluate(ctx, sbomResults, checkoutFailed, uploadResult, List.of());
+    }
+
+    /**
+     * @param reportResults the vulnerability reports created from the SBOMs. Their failures are Technolinator's, so they are never reported
+     *                      to the repository, but keep the analysis from counting as success (the vulnerabilities are unknown then).
+     */
+    public Evaluation evaluate(
+        Context ctx,
+        List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults,
+        boolean checkoutFailed,
+        Optional<Result<Project>> uploadResult,
+        List<Result<VulnerabilityReporting.VulnerabilityReport>> reportResults
+    ) {
         if (!isActive(ctx.repo())) {
             return Evaluation.inactive();
         }
         try {
-            return doEvaluate(ctx, sbomResults, checkoutFailed, uploadResult);
+            return doEvaluate(ctx, sbomResults, checkoutFailed, uploadResult, reportResults);
         } catch (RuntimeException e) {
             countError("evaluate");
             Log.warnf(e, "Could not evaluate failures of repo %s", ctx.metadata().repoFullName());
@@ -195,7 +210,11 @@ public class FailureReporter {
         }
     }
 
-    private Evaluation doEvaluate(Context ctx, List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, boolean checkoutFailed, Optional<Result<Project>> uploadResult) {
+    private Evaluation doEvaluate(Context ctx,
+                                  List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults,
+                                  boolean checkoutFailed,
+                                  Optional<Result<Project>> uploadResult,
+                                  List<Result<VulnerabilityReporting.VulnerabilityReport>> reportResults) {
         var causes = new ArrayList<Throwable>();
         var stages = new ArrayList<FailureStage>();
         for (var result : sbomResults) {
@@ -207,6 +226,13 @@ public class FailureReporter {
         if (uploadResult.orElse(null) instanceof Result.Failure<Project> f && causes.stream().noneMatch(c -> c == f.cause())) {
             causes.add(f.cause());
             stages.add(FailureStage.UPLOAD);
+        }
+        for (var result : reportResults) {
+            // the report of an SBOM which couldn't be created fails for the very same reason
+            if (result instanceof Result.Failure<VulnerabilityReporting.VulnerabilityReport> f && causes.stream().noneMatch(c -> c == f.cause())) {
+                causes.add(f.cause());
+                stages.add(FailureStage.VULNERABILITY_REPORT);
+            }
         }
 
         if (causes.isEmpty()) {

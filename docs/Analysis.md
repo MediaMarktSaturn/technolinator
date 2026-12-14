@@ -105,6 +105,7 @@ Instead of the commit status, the head commit of a pull-request gets a [check ru
 | `completed`   | `failure`  | `Analysis failed, vulnerability status unknown`, `Analysis timed out, ...`             | The SBOM creation or the vulnerability analysis failed, or took longer than `APP_ANALYSIS_TIMEOUT` |
 
 * Its details link to the same as described for the commit status, and the text links to the projects of the repository in Dependency-Track.
+* Its text refers to the comment of Technolinator on the pull-request only if there is one. A failed vulnerability analysis (e.g. of `depscan`) is a failure of Technolinator, not of the repository, so it isn't commented on: the text tells so instead.
 * Every state is written as a new check run of the same name on the commit, GitHub takes the latest one into account.
 * It needs the GitHub app permission **Checks: Read and write**, see [Adoption](Adoption.md#github-app-requirements). Installations of the app have to accept that permission. As long as GitHub denies the check run for lack of the permission, the commit status is written instead (logged as a warning), so the pull-request still gets its status. Other failures writing the check run are logged and don't affect the analysis and the review. Set `APP_CHECK_RUN_WRITE_ENABLED=false` to always write the commit status for pull-requests, without trying check runs.
 * Its name differs from the context of the commit status (of the default branch) on purpose, so a branch protection requires one of them explicitly.

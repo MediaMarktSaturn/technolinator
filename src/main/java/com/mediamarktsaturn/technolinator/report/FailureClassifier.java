@@ -53,7 +53,15 @@ public final class FailureClassifier {
             case CHECKOUT -> infrastructure("git", cause);
             case UPLOAD -> infrastructure("dependency-track", cause);
             case SBOM_GENERATION -> classifySbomGeneration(cause, redaction);
+            case VULNERABILITY_REPORT -> infrastructure(reportTool(cause), cause);
         };
+    }
+
+    private static String reportTool(Throwable cause) {
+        if (cause instanceof ProcessFailedException process && process.command() != null && !process.command().isBlank()) {
+            return process.command().strip().split("\\s+", 2)[0];
+        }
+        return "vulnerability-report";
     }
 
     private static Classification classifySbomGeneration(Throwable cause, UnaryOperator<List<String>> redaction) {

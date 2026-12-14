@@ -375,10 +375,9 @@ public class AnalysisProcessHandler {
             }
 
             return reports
-                .map(reportResults -> combine(event, reportResults))
-                .invoke(reportResult -> {
-                    if (reportResult instanceof Result.Success<VulnerabilityReporting.VulnerabilityReport>(var report)) {
-                        updatePullRequests(event, pullRequests, report, sbomResults, metadata, started, checkoutFailed);
+                .invoke(reportResults -> {
+                    if (combine(event, reportResults) instanceof Result.Success<VulnerabilityReporting.VulnerabilityReport>(var report)) {
+                        updatePullRequests(event, pullRequests, report, reportResults, sbomResults, metadata, started, checkoutFailed);
                     }
                 })
                 .replaceWithVoid();
@@ -388,6 +387,7 @@ public class AnalysisProcessHandler {
     }
 
     private void updatePullRequests(Event event, List<GHPullRequest> pullRequests, VulnerabilityReporting.VulnerabilityReport report,
+                                    List<Result<VulnerabilityReporting.VulnerabilityReport>> reportResults,
                                     List<Result<CdxgenClient.SBOMGenerationResult>> sbomResults, Command.Metadata metadata,
                                     Instant started, boolean checkoutFailed) {
         metadata.writeToMDC();
@@ -401,7 +401,7 @@ public class AnalysisProcessHandler {
         var ctx = new FailureReporter.Context(event.repository(), metadata, started, event.config());
         // push events are evaluated for the status issue, once is enough
         var evaluation = event instanceof PullRequestEvent
-            ? failureReporter.evaluate(ctx, sbomResults, checkoutFailed, Optional.empty())
+            ? failureReporter.evaluate(ctx, sbomResults, checkoutFailed, Optional.empty(), reportResults)
             : FailureReporter.Evaluation.inactive();
         for (var pr : pullRequests) {
             failureReporter.updatePullRequest(ctx, pr, evaluation, reportText);

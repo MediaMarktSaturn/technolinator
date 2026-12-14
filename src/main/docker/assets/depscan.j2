@@ -4,7 +4,7 @@
 {%- set ns = namespace(sort_score=0, severity='unspecified') -%}
 {%- for rating in vuln.ratings -%}
 {%- if 'CVSSv3' in rating.method -%}
-{%- set ns.sort_score = rating.score -%}
+{%- set ns.sort_score = rating.score | float(0) -%}
 {%- set ns.severity = rating.severity -%}
 {%- endif -%}
 {%- endfor -%}

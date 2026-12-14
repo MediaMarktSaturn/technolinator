@@ -60,8 +60,8 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      * Severity from which vulnerabilities fail the commit status of a pull-request, or {@value VulnerabilitySummary#NO_THRESHOLD}.
      * The default applies if the dispatcher isn't created by the container.
      */
-    @ConfigProperty(name = "app.commit_status.vulnerability_threshold")
-    String vulnerabilityThresholdConfig = "high";
+    @ConfigProperty(name = "app.commit_status.vulnerability_threshold", defaultValue =  "high")
+    String vulnerabilityThresholdConfig;
 
     @Inject
     GitHubConfigFileProvider configFileProvider;
@@ -229,16 +229,22 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      */
     private Uni<Void> writeStatus(GHRepository repo, GHPullRequest pullRequest, String commitSha, VulnerabilityCommitStatus status,
                                   boolean commitStatusEnabled, boolean checkRunEnabled, Command.Metadata metadata) {
-        return detailsUrl(repo, pullRequest, status, metadata).chain(detailsUrl -> {
+        return detailsLink(repo, pullRequest, status, metadata).chain(link -> {
             if (!checkRunEnabled) {
-                return commitStatusEnabled ? writeCommitStatus(repo, commitSha, status, detailsUrl, metadata) : Uni.createFrom().voidItem();
+                return commitStatusEnabled ? writeCommitStatus(repo, commitSha, status, link.url(), metadata) : Uni.createFrom().voidItem();
             }
-            return writeCheckRun(repo, commitSha, status, detailsUrl, metadata)
+            return writeCheckRun(repo, commitSha, status, link, metadata)
                 .chain(denied -> denied && commitStatusEnabled
-                    ? writeCommitStatus(repo, commitSha, status, detailsUrl, metadata)
+                    ? writeCommitStatus(repo, commitSha, status, link.url(), metadata)
                     : Uni.createFrom().voidItem());
         });
     }
+
+    /**
+     * @param url        where the commit status and the check run link to, may be null
+     * @param hasComment true if Technolinator has a comment to link the pull-request to. Otherwise, false.
+     */
+    private record DetailsLink(String url, boolean hasComment) {}
 
     /**
      * Where the commit status and the check run link to: the comment of Technolinator on the pull-request if the analysis failed or found
@@ -246,36 +252,38 @@ public class OnPullRequestDispatcher extends DispatcherBase {
      * If there is no comment, the projects are linked as well, except for a failed analysis: nothing in Dependency-Track tells about it,
      * so there is no link then, like for the commit status of a push. Never fails.
      */
-    private Uni<String> detailsUrl(GHRepository repo, GHPullRequest pullRequest, VulnerabilityCommitStatus status, Command.Metadata metadata) {
+    private Uni<DetailsLink> detailsLink(GHRepository repo, GHPullRequest pullRequest, VulnerabilityCommitStatus status, Command.Metadata metadata) {
         final var projectsUrl = status.analysisFailed() ? null : dtrackSearchUrl(repo);
         if (status.state() != GHCommitState.FAILURE || failureReporter == null) {
-            return Uni.createFrom().item(projectsUrl);
+            return Uni.createFrom().item(new DetailsLink(projectsUrl, true));
         }
-        return Uni.createFrom().item(Unchecked.supplier(() -> failureReporter.pullRequestCommentUrl(pullRequest).orElse(projectsUrl)))
+        return Uni.createFrom().item(Unchecked.supplier(() -> failureReporter.pullRequestCommentUrl(pullRequest)
+                .map(commentUrl -> new DetailsLink(commentUrl, true))
+                .orElseGet(() -> new DetailsLink(projectsUrl, false))))
             .onFailure().recoverWithItem(failure -> {
                 metadata.writeToMDC();
                 Log.warnf(failure, "Could not find the comment of pull-request %s to link to", pullRequest.getHtmlUrl());
-                return projectsUrl;
+                return new DetailsLink(projectsUrl, true);
             });
     }
 
     /**
-     * Creates a check run for the head commit of the PR, linking to the [detailsUrl].
+     * Creates a check run for the head commit of the PR, linking to the [link].
      * Check runs of the same name replace each other, the latest counts. Never fails, a check run not written doesn't affect the analysis.
      *
      * @return whether GitHub denied the check run because the app lacks the permission *Checks: Read and write*
      */
-    private Uni<Boolean> writeCheckRun(GHRepository repo, String commitSha, VulnerabilityCommitStatus status, String detailsUrl, Command.Metadata metadata) {
+    private Uni<Boolean> writeCheckRun(GHRepository repo, String commitSha, VulnerabilityCommitStatus status, DetailsLink link, Command.Metadata metadata) {
         final var projectsUrl = status.analysisFailed() ? null : dtrackSearchUrl(repo);
         return Uni.createFrom().item(Unchecked.supplier(() -> {
                 metadata.writeToMDC();
                 Log.infof("Setting repo %s commit %s check run to %s", repo.getUrl(), commitSha, status.checkRunStatus());
                 var check = repo.createCheckRun(VulnerabilityCommitStatus.CHECK_RUN_NAME, commitSha)
                     .withStatus(status.checkRunStatus())
-                    .add(new GHCheckRunBuilder.Output(status.description(), status.checkRunSummary(projectsUrl)));
+                    .add(new GHCheckRunBuilder.Output(status.description(), status.checkRunSummary(projectsUrl, link.hasComment())));
                 status.checkRunConclusion().ifPresent(check::withConclusion);
-                if (detailsUrl != null) {
-                    check.withDetailsURL(detailsUrl);
+                if (link.url() != null) {
+                    check.withDetailsURL(link.url());
                 }
                 return check.create();
             }))
