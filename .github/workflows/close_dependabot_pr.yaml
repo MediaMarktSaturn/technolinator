@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       pull-requests: write # comment on and close the PR
+      contents: write # delete the PR branch
     if: ${{ github.actor == 'dependabot[bot]' }}
     steps:
       - name: "Comment and close PR"
@@ -27,4 +28,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh pr close "$PR_NUMBER" --comment "@dependabot ignore this dependency"
+          gh pr close "$PR_NUMBER" \
+            --delete-branch \
+            --comment "Test dependency with vulnerabilities is required to verify Technolinator logic."
