@@ -24,7 +24,7 @@ env:
   SBOMQS_VERSION: 'v2.1.4'
   DEPSCAN_VERSION: 'v6.3.2'
   NYDUS_VERSION: '2.4.7'
-  SWIFT_VERSION: '6.4.3'
+  SWIFT_VERSION: '6.4.4'
   java_version: '25'
   node_version: '26'
   mvn_parameter: '-B -ntp'
