@@ -1,0 +1,128 @@
+<h1 id="roadmap">Roadmap</h1>
+
+<p>Planned work that is blocked or not started yet.</p>
+
+<h2 id="switch-to-a-quarkus-4-based-quarkus-github-app">Switch to a Quarkus 4 based <code class="language-plaintext highlighter-rouge">quarkus-github-app</code></h2>
+
+<p>Technolinator runs on Quarkus 4, but still uses <code class="language-plaintext highlighter-rouge">quarkus-github-app</code> <code class="language-plaintext highlighter-rouge">3.0.0.CR1</code>, which is built against Quarkus 3.36 and Jackson 2.
+The first release based on Quarkus 4 is expected to use Jackson 3 (<code class="language-plaintext highlighter-rouge">tools.jackson</code>), as the <code class="language-plaintext highlighter-rouge">main</code> branch of <a href="https://github.com/quarkiverse/quarkus-github-app">quarkus-github-app</a> already does.</p>
+
+<h3 id="blocked-no-release-of-quarkus-github-app-for-quarkus-4-yet">Blocked: no release of <code class="language-plaintext highlighter-rouge">quarkus-github-app</code> for Quarkus 4 yet</h3>
+
+<p>As soon as one is available, the following has to be done:</p>
+
+<ul>
+  <li>Update <code class="language-plaintext highlighter-rouge">quarkus-github-app.version</code> in the <code class="language-plaintext highlighter-rouge">pom.xml</code>, check <code class="language-plaintext highlighter-rouge">quarkus-github-api</code> and <code class="language-plaintext highlighter-rouge">org.kohsuke.github</code> API changes that come with it.</li>
+  <li>Remove <code class="language-plaintext highlighter-rouge">config/JacksonCompatConfig</code>, the temporary Jackson 2 <code class="language-plaintext highlighter-rouge">ObjectMapper</code> producer which satisfies the injection of <code class="language-plaintext highlighter-rouge">quarkus-github-app</code> <code class="language-plaintext highlighter-rouge">3.0.0.CR1</code>, as Quarkus 4 only provides a Jackson 3 mapper.</li>
+  <li>Migrate the code using the extension’s YAML mapper (<code class="language-plaintext highlighter-rouge">@UtilsProducer.Yaml</code>) to Jackson 3, as its type changes from <code class="language-plaintext highlighter-rouge">com.fasterxml.jackson.databind.ObjectMapper</code> to <code class="language-plaintext highlighter-rouge">tools.jackson.dataformat.yaml.YAMLMapper</code>:
+    <ul>
+      <li><code class="language-plaintext highlighter-rouge">AnalysisProcessHandler</code> (injection of the mapper)</li>
+      <li><code class="language-plaintext highlighter-rouge">TechnolinatorConfigTest</code>, <code class="language-plaintext highlighter-rouge">CdxgenClientMultiProjectTest</code>, <code class="language-plaintext highlighter-rouge">LocalRepositoryAnalysis</code> (<code class="language-plaintext highlighter-rouge">new UtilsProducer().yamlObjectMapper()</code>)</li>
+    </ul>
+  </li>
+  <li>Check the config model classes read through that mapper (<code class="language-plaintext highlighter-rouge">TechnolinatorConfig</code> and friends) for Jackson 2 annotations or behaviour that differs in Jackson 3 (<code class="language-plaintext highlighter-rouge">com.fasterxml.jackson.annotation</code> stays, the rest moves to <code class="language-plaintext highlighter-rouge">tools.jackson</code>), and exceptions: <code class="language-plaintext highlighter-rouge">JsonProcessingException</code> is gone in Jackson 3, which affects <code class="language-plaintext highlighter-rouge">FailureClassifier</code> and its tests.</li>
+  <li>Decide on the remaining, extension-independent Jackson 2 usage (<code class="language-plaintext highlighter-rouge">SbomqsClient</code>, <code class="language-plaintext highlighter-rouge">FakeGitHubServer</code>, <code class="language-plaintext highlighter-rouge">GitHubReportingTestSupport</code>, and <code class="language-plaintext highlighter-rouge">cyclonedx-core-java</code>, which is Jackson 2 based): keep it on Jackson 2 (needs an explicit <code class="language-plaintext highlighter-rouge">com.fasterxml.jackson.core:jackson-databind</code> dependency) or migrate it to Jackson 3.</li>
+  <li>Verify with the full test suite, including the native build and its reflection config.</li>
+</ul>
+
+<h2 id="sandboxing-of-prepare-scripts">Sandboxing of <code class="language-plaintext highlighter-rouge">prepare</code> scripts</h2>
+
+<p>The <a href="../repository-config/#prepare"><code class="language-plaintext highlighter-rouge">prepare</code> scripts</a> of repositories run with the permissions of Technolinator, they are <strong>not sandboxed</strong>: they are expected to work in their own checkout, but nothing enforces that.
+Not running them for pull-requests of forks, filtering their environment and checking what they leave behind are the only protections today.</p>
+
+<p>Intended is to confine them with <a href="https://landlock.io">Landlock</a>, a Linux kernel feature that lets an unprivileged process restrict its own file access, via the small wrapper <a href="https://github.com/Zouuup/landrun"><code class="language-plaintext highlighter-rouge">landrun</code></a>.
+Container sandboxes like bubblewrap or nsjail need user namespaces or <code class="language-plaintext highlighter-rouge">CAP_SYS_ADMIN</code>, which the default seccomp profile of containers doesn’t grant, while the system calls of Landlock are allowed by the default profiles of Docker and containerd.</p>
+
+<h3 id="blocked-landlock-isnt-available-on-gke">Blocked: Landlock isn’t available on GKE</h3>
+
+<p>Technolinator runs on Google Kubernetes Engine, whose default node OS is Container-Optimized OS (COS), also the only one of Autopilot clusters. As of November 2026:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Node image</th>
+      <th>Kernel</th>
+      <th>Landlock</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>COS 121 LTS</td>
+      <td>6.6</td>
+      <td>no (inferred)</td>
+    </tr>
+    <tr>
+      <td>COS 125 LTS, COS 129 LTS</td>
+      <td>6.12</td>
+      <td>no, <code class="language-plaintext highlighter-rouge"># CONFIG_SECURITY_LANDLOCK is not set</code></td>
+    </tr>
+    <tr>
+      <td>COS 133 LTS</td>
+      <td>6.18</td>
+      <td>no, <code class="language-plaintext highlighter-rouge"># CONFIG_SECURITY_LANDLOCK is not set</code></td>
+    </tr>
+    <tr>
+      <td>COS 138 (development)</td>
+      <td>6.18</td>
+      <td>yes, <code class="language-plaintext highlighter-rouge">CONFIG_SECURITY_LANDLOCK=y</code>, <code class="language-plaintext highlighter-rouge">landlock</code> in <code class="language-plaintext highlighter-rouge">CONFIG_LSM</code></td>
+    </tr>
+    <tr>
+      <td>Ubuntu node pools (Standard only)</td>
+      <td>Ubuntu</td>
+      <td>very likely, not verified</td>
+    </tr>
+    <tr>
+      <td>GKE Sandbox (gVisor)</td>
+      <td>gVisor</td>
+      <td>only the first version of Landlock, which is too limited</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Whether a node supports it can be seen by <code class="language-plaintext highlighter-rouge">landlock</code> being part of <code class="language-plaintext highlighter-rouge">cat /sys/kernel/security/lsm</code> on the node.
+The work starts as soon as a COS LTS with Landlock is rolled out to the GKE release channel in use. Sources: the <a href="https://cos.googlesource.com/third_party/kernel/+refs">COS kernel configurations</a>.</p>
+
+<h3 id="planned-rework">Planned rework</h3>
+
+<ul>
+  <li>Setting <code class="language-plaintext highlighter-rouge">APP_PREPARE_SANDBOXING</code> (<code class="language-plaintext highlighter-rouge">landlock</code> by default, or <code class="language-plaintext highlighter-rouge">disabled</code>), a startup check of the kernel, and failing preparations with an explanatory error if Landlock is selected but not available. Never running unsandboxed silently.</li>
+  <li><code class="language-plaintext highlighter-rouge">landrun</code>, pinned and checksum-verified, in the image.</li>
+  <li>
+    <p>Access of the script:</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Access</th>
+          <th>Paths</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>read, write, execute</td>
+          <td>the checkout and the scratch directory of the analysis</td>
+        </tr>
+        <tr>
+          <td>read, execute</td>
+          <td><code class="language-plaintext highlighter-rouge">/usr</code>, <code class="language-plaintext highlighter-rouge">/bin</code>, <code class="language-plaintext highlighter-rouge">/lib*</code>, <code class="language-plaintext highlighter-rouge">/etc</code>, <code class="language-plaintext highlighter-rouge">/app</code> (tools and SDKs)</td>
+        </tr>
+        <tr>
+          <td>read</td>
+          <td><code class="language-plaintext highlighter-rouge">/proc</code></td>
+        </tr>
+        <tr>
+          <td>read, write</td>
+          <td><code class="language-plaintext highlighter-rouge">/dev/null</code>, <code class="language-plaintext highlighter-rouge">/dev/zero</code>, <code class="language-plaintext highlighter-rouge">/dev/urandom</code></td>
+        </tr>
+        <tr>
+          <td>none</td>
+          <td><code class="language-plaintext highlighter-rouge">/data</code> and the rest of <code class="language-plaintext highlighter-rouge">/tmp</code> (other checkouts, caches, credentials)</td>
+        </tr>
+      </tbody>
+    </table>
+  </li>
+  <li>Network access stays unrestricted, as package repositories have to be reachable. Isolation is up to the runtime environment (e.g. network policies). Restricting outgoing connections to certain ports is possible with Linux 6.7 and newer.</li>
+  <li>Linux 6.12 and newer additionally keep the script from sending signals to Technolinator.</li>
+  <li>Landlock’s checks on process access would also keep sandboxed processes from reading <code class="language-plaintext highlighter-rouge">/proc/&lt;pid&gt;/environ</code> of Technolinator, which holds its secrets.
+Today, processes started by Technolinator (cdxgen and the build tools as well as the scripts) run as the same user and might be able to read that. This should be verified inside of a container (<code class="language-plaintext highlighter-rouge">cat /proc/1/environ</code>), and is a reason to sandbox cdxgen as well.</li>
+</ul>

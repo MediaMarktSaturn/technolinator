@@ -1,0 +1,185 @@
+<h1 id="repository-specific-configuration">Repository specific configuration</h1>
+
+<p>Technolinator respects a configuration file in repositories:
+<strong><code class="language-plaintext highlighter-rouge">.github/technolinator.yml</code></strong></p>
+
+<p>It is read from the default branch, except for pull-requests, which use the file of their own head commit.
+This way, configuration changes can be tried out in a pull-request before they are merged. If the file of the head commit can’t be read, the one of the default branch applies.</p>
+
+<p>with the following options:</p>
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c1"># whether Technolinator does analysis at all; default: true</span>
+<span class="na">enable</span><span class="pi">:</span> <span class="kc">true</span>
+<span class="c1"># whether Technolinator shall comment vulnerability reports to pull-requests; default: true</span>
+<span class="na">enablePullRequestReport</span><span class="pi">:</span> <span class="kc">true</span>
+<span class="na">reporting</span><span class="pi">:</span>
+    <span class="c1"># whether a failing analysis of the default branch is reported in a status issue; default: true</span>
+    <span class="na">issues</span><span class="pi">:</span> <span class="kc">true</span>
+    <span class="c1"># whether a failing analysis of a pull-request is reported in its Technolinator comment; default: true</span>
+    <span class="na">pullRequestComments</span><span class="pi">:</span> <span class="kc">true</span>
+<span class="na">project</span><span class="pi">:</span>
+    <span class="c1"># desired name of the project in dependency-track; default is the GitHub repository name</span>
+    <span class="na">name</span><span class="pi">:</span> <span class="s">awesomeProject</span>
+<span class="na">analysis</span><span class="pi">:</span>
+    <span class="c1"># the location targeted by cdxgen, relative to and within the repository; default: repository root</span>
+    <span class="na">location</span><span class="pi">:</span> <span class="s">projectLocation</span>
+    <span class="c1"># whether cdxgen should scan for projects recursively in 'location' or only 'location' itself; default: true</span>
+    <span class="na">recursive</span><span class="pi">:</span> <span class="kc">false</span>
+    <span class="c1"># include only 'required' scoped dependencies to created BOM</span>
+    <span class="na">requiredScopeOnly</span><span class="pi">:</span> <span class="kc">false</span>
+    <span class="c1"># create sbom with evidence (slows down the process)</span>
+    <span class="na">evidence</span><span class="pi">:</span> <span class="kc">false</span>
+    <span class="c1"># Generate formulation section using git metadata.</span>
+    <span class="na">formulation</span><span class="pi">:</span> <span class="kc">false</span>
+    <span class="c1"># folders and files within 'analysis.location' to remove before the analysis (e.g. non-production stuff, samples, test fixtures);</span>
+    <span class="c1"># must stay inside the location: paths containing '..' or starting with '/', '~' or '$' fail the analysis</span>
+    <span class="na">excludes</span><span class="pi">:</span>
+        <span class="pi">-</span> <span class="s">subfolder1</span>
+        <span class="pi">-</span> <span class="s">just/another/path/below/projectLocation</span>
+<span class="na">gradle</span><span class="pi">:</span>
+    <span class="c1"># list of arguments to be provided to cdxgen as GRADLE_ARGS; env vars notated with ${ENV_VAR} will be resolved (see below)</span>
+    <span class="na">args</span><span class="pi">:</span>
+        <span class="pi">-</span> <span class="s">-PyourProprietary=property</span>
+<span class="na">maven</span><span class="pi">:</span>
+    <span class="c1"># list of arguments to be provided to cdxgen as MVN_ARGS (after '-B -ntp'); env vars notated with ${ENV_VAR} will be resolved (see below)</span>
+    <span class="na">args</span><span class="pi">:</span>
+        <span class="pi">-</span> <span class="s">-Pall</span>
+<span class="na">env</span><span class="pi">:</span>
+    <span class="c1"># additional env parameter for cdxgen, e.g. settings of build tools; env vars notated with ${ENV_VAR} will be resolved (see below)</span>
+    <span class="na">THIS_IS</span><span class="pi">:</span> <span class="s">just another value</span>
+<span class="na">jdk</span><span class="pi">:</span>
+    <span class="c1"># select JDK version used by cdxgen on JVM based projects (see below)</span>
+    <span class="na">version</span><span class="pi">:</span> <span class="m">21</span>
+<span class="na">prepare</span><span class="pi">:</span>
+    <span class="c1"># a bash script run in 'analysis.location' ahead of cdxgen, to prepare the repository for it (see below)</span>
+    <span class="na">script</span><span class="pi">:</span> <span class="pi">|</span>
+        <span class="s">technolinator-flutter 3.50.1 .</span>
+
+<span class="c1"># to split up repositories in multiple dependency-track projects, you can recursively configure subprojects.</span>
+<span class="c1"># structure is the same like for the single-project config, each distinct project will result in one dependency-track project.</span>
+<span class="c1"># subprojects inherit the settings of their parents (and the root project): 'location' and 'name' are appended, 'args' are added, other values are overridden</span>
+<span class="c1"># minimal required structure is shown below</span>
+<span class="na">projects</span><span class="pi">:</span> <span class="pi">[]</span>
+<span class="c1"># - project:</span>
+<span class="c1">#     name: first-sub-project</span>
+<span class="c1">#   analysis:</span>
+<span class="c1">#     location: projects/sub_project_1</span>
+</code></pre></div></div>
+
+<p>The configuration file is optional and only necessary to override default behavior.</p>
+
+<h2 id="fixing-a-failed-sbom-creation">Fixing a failed SBOM creation</h2>
+
+<p>If the SBOM can’t be created, Technolinator tells so in a status issue (default branch) or its pull-request comment, including the log of the failing tool.
+Technolinator calls <a href="https://github.com/CycloneDX/cdxgen">cdxgen</a>, which runs the build tools of your repository (Maven, Gradle, npm, …) on a plain checkout:
+<strong>no credentials, only public package repositories, and a JDK which may differ from yours.</strong>
+What works on a clean machine in that setup works for Technolinator.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>What the log tells</th>
+      <th>What helps</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Unsupported class file major version</code>, <code class="language-plaintext highlighter-rouge">invalid target release</code>, <code class="language-plaintext highlighter-rouge">requires Java 21</code></td>
+      <td>Select the JDK of your build via <code class="language-plaintext highlighter-rouge">jdk.version</code></td>
+    </tr>
+    <tr>
+      <td>Dependencies, plugins or parent POMs can’t be resolved; <code class="language-plaintext highlighter-rouge">401</code>/<code class="language-plaintext highlighter-rouge">403</code></td>
+      <td>Make them available publicly. Otherwise exclude the module via <code class="language-plaintext highlighter-rouge">analysis.excludes</code>, or ask the Technolinator operators to provide a central repository for <code class="language-plaintext highlighter-rouge">maven.args</code>/<code class="language-plaintext highlighter-rouge">gradle.args</code>/<code class="language-plaintext highlighter-rouge">env</code> via <code class="language-plaintext highlighter-rouge">${ENV_VAR}</code></td>
+    </tr>
+    <tr>
+      <td>The build needs a profile or property that enables modules</td>
+      <td><code class="language-plaintext highlighter-rouge">maven.args</code> (e.g. <code class="language-plaintext highlighter-rouge">-Pall</code>) or <code class="language-plaintext highlighter-rouge">gradle.args</code> (e.g. <code class="language-plaintext highlighter-rouge">-PmyProperty=value</code>)</td>
+    </tr>
+    <tr>
+      <td>Failure in samples, test fixtures, documentation or other non-production folders</td>
+      <td><code class="language-plaintext highlighter-rouge">analysis.excludes</code></td>
+    </tr>
+    <tr>
+      <td>Only one module of a monorepo fails</td>
+      <td>Exclude it, or split the repository into <code class="language-plaintext highlighter-rouge">projects</code>, each with its own <code class="language-plaintext highlighter-rouge">analysis.location</code>: failures are then reported per project</td>
+    </tr>
+    <tr>
+      <td>Out of memory, timeouts, very large repository</td>
+      <td>Narrow the scope via <code class="language-plaintext highlighter-rouge">analysis.location</code> and <code class="language-plaintext highlighter-rouge">analysis.excludes</code>, or split into <code class="language-plaintext highlighter-rouge">projects</code>. For Gradle, <code class="language-plaintext highlighter-rouge">env: GRADLE_MULTI_THREADED: "false"</code> reduces memory demand</td>
+    </tr>
+    <tr>
+      <td>npm, pnpm, yarn, pip, go or cargo can’t install</td>
+      <td>Commit a lock file that is consistent with the manifest, so a frozen install works on a clean checkout</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>To reproduce a failure, clone the repository fresh and run the <code class="language-plaintext highlighter-rouge">cdxgen</code> command shown in the report, with the JDK of <code class="language-plaintext highlighter-rouge">jdk.version</code>.
+A single failing step is enough to fail the analysis of that project; the next successful analysis closes the status issue and updates the pull-request comment automatically.
+Only as a last resort, <code class="language-plaintext highlighter-rouge">enable: false</code> switches Technolinator off for the repository.</p>
+
+<h2 id="parameter">${Parameter}</h2>
+
+<p>ENV available to the Technolinators runtime, and listed in ENV var <code class="language-plaintext highlighter-rouge">ALLOWED_ENV_SUBSTITUTIONS</code> can be referred to from the repository configuration.
+This is an effective way of central configuration for things like artifact repository urls and its access credentials.
+Please see the <a href="../adoption/">adoption documentation</a> for details.</p>
+
+<h3 id="jdkversion"><code class="language-plaintext highlighter-rouge">jdk.version</code></h3>
+
+<p>The JDK versions available for selection need to be provided and configured to the Technolinator runtime.
+Please see the <a href="../adoption/">adoption documentation</a> for details, in the default runtime container, there’s JDK 25 (default), JDK 21 and JDK 17 built in.
+Requesting a version that isn’t available fails the analysis with an explanatory error instead of silently falling back.</p>
+
+<h3 id="prepare"><code class="language-plaintext highlighter-rouge">prepare</code></h3>
+
+<p>Some repositories can’t be analysed on a plain checkout: sources have to be generated, or dependencies have to be resolved by a tool cdxgen doesn’t run on its own (e.g. <code class="language-plaintext highlighter-rouge">flutter pub get</code>).
+For that, a repository can provide a <code class="language-plaintext highlighter-rouge">prepare.script</code>, which Technolinator runs ahead of cdxgen:</p>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="na">prepare</span><span class="pi">:</span>
+    <span class="na">script</span><span class="pi">:</span> <span class="pi">|</span>
+        <span class="s">bash ./tools/generate-sources.sh</span>
+        <span class="s">mvn -B -ntp -q generate-sources</span>
+</code></pre></div></div>
+
+<ul>
+  <li>It’s a bash script, run as <code class="language-plaintext highlighter-rouge">bash -euo pipefail</code> in the folder to analyse (<code class="language-plaintext highlighter-rouge">analysis.location</code>), so it stops at the first failing command.
+Files of the repository are checked out without executable permission, so call your own scripts via <code class="language-plaintext highlighter-rouge">bash script.sh</code>.</li>
+  <li>It may run everything on the <code class="language-plaintext highlighter-rouge">PATH</code> of the Technolinator image, but is expected to work in its folder only. <strong>There is no sandbox</strong>: the script has the permissions of Technolinator, so it is up to the repository and its reviewers to keep it to that.
+Network isolation, if required, is up to the runtime environment as well.</li>
+  <li>It’s run once for each project, see <code class="language-plaintext highlighter-rouge">projects</code> above. The <code class="language-plaintext highlighter-rouge">prepare</code> of a project replaces the one of its parent, an empty script switches an inherited one off.
+If any project of a repository has a <code class="language-plaintext highlighter-rouge">prepare</code>, the projects of that repository are analysed one after another, as their scripts work in the same checkout.</li>
+  <li>The environment is the one of cdxgen, including your <code class="language-plaintext highlighter-rouge">env</code> entries (with <code class="language-plaintext highlighter-rouge">${VAR}</code> resolved), but without the <code class="language-plaintext highlighter-rouge">GITHUB_TOKEN</code> and the secrets of Technolinator (variables named in <code class="language-plaintext highlighter-rouge">SENSITIVE_ENV_VARS</code> or looking like secrets).
+<code class="language-plaintext highlighter-rouge">HOME</code>, <code class="language-plaintext highlighter-rouge">TMPDIR</code> and the like point to a private scratch directory, available as <code class="language-plaintext highlighter-rouge">$TECHNOLINATOR_SCRATCH</code> and removed after the analysis. Downloads into <code class="language-plaintext highlighter-rouge">$HOME</code> are therefore not cached between analyses.</li>
+  <li>To pass settings on to cdxgen and the build tools it starts, append <code class="language-plaintext highlighter-rouge">NAME=value</code> lines to the file <code class="language-plaintext highlighter-rouge">$TECHNOLINATOR_ENV</code>, e.g. <code class="language-plaintext highlighter-rouge">echo "MY_GENERATED_DIR=$PWD/gen" &gt;&gt; "$TECHNOLINATOR_ENV"</code>. Values are single-line, a later assignment wins, names starting with <code class="language-plaintext highlighter-rouge">TECHNOLINATOR_</code> are reserved.</li>
+  <li>The script must not leave symbolic links pointing outside of the repository, nor files Technolinator can’t read (both fail the analysis), and a <code class="language-plaintext highlighter-rouge">sbom.json</code> it creates is removed.</li>
+  <li>Processes the script leaves running in the background (e.g. a Gradle daemon) are killed when it ends. Run things in the foreground, e.g. <code class="language-plaintext highlighter-rouge">./gradlew --no-daemon</code>.</li>
+  <li>If the script or cdxgen fails, the analysis of the project fails, even if cdxgen created an SBOM: it wouldn’t describe the prepared repository. The failure is reported like one of cdxgen, with <code class="language-plaintext highlighter-rouge">prepare</code> as the failing tool.</li>
+  <li>The script is <strong>not run</strong> for pull-requests from forks, as their code is not trusted, and if the operator switched it off (<code class="language-plaintext highlighter-rouge">APP_PREPARE_ENABLED</code>, see <a href="../runtime-config/">runtime configuration</a>). The analysis continues without it, and a failure mentions the skipped script.</li>
+</ul>
+
+<h4 id="flutter-projects">Flutter projects</h4>
+
+<p>The image provides Flutter 3.50.1 and the Android SDK (platform 36, build-tools 36.0.0, NDK 28.2.13676358), and the helper <code class="language-plaintext highlighter-rouge">technolinator-flutter</code> to use them in a <code class="language-plaintext highlighter-rouge">prepare</code> script:</p>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="na">prepare</span><span class="pi">:</span>
+    <span class="na">script</span><span class="pi">:</span> <span class="pi">|</span>
+        <span class="s">technolinator-flutter 3.50.1 . packages/app</span>
+<span class="na">jdk</span><span class="pi">:</span>
+    <span class="na">version</span><span class="pi">:</span> <span class="m">17</span> <span class="c1"># select the JDK the Android Gradle plugin of the project needs</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">technolinator-flutter &lt;version&gt; [directory...]</code> sets up the Flutter version, runs <code class="language-plaintext highlighter-rouge">flutter pub get</code> in each directory (default <code class="language-plaintext highlighter-rouge">.</code>), and hands <code class="language-plaintext highlighter-rouge">FLUTTER_ROOT</code>, <code class="language-plaintext highlighter-rouge">FLUTTER_SDK</code> and <code class="language-plaintext highlighter-rouge">PUB_CACHE</code> over to cdxgen, so its Gradle run for the Android part of the project works.
+The directories are relative to <code class="language-plaintext highlighter-rouge">analysis.location</code>, must stay inside of it, and each must contain a <code class="language-plaintext highlighter-rouge">pubspec.yaml</code>. Use separate <code class="language-plaintext highlighter-rouge">projects</code> if packages need different Flutter versions.
+Selecting a version that isn’t installed fails the analysis rather than falling back.</p>
+
+<p>To run Flutter on your own, e.g. for code generation, use <code class="language-plaintext highlighter-rouge">eval "$(technolinator-flutter --setup 3.50.1)"</code>: <code class="language-plaintext highlighter-rouge">flutter</code> is on the <code class="language-plaintext highlighter-rouge">PATH</code> afterwards and works against the same setup:</p>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="na">prepare</span><span class="pi">:</span>
+    <span class="na">script</span><span class="pi">:</span> <span class="pi">|</span>
+        <span class="s">eval "$(technolinator-flutter --setup 3.50.1)"</span>
+        <span class="s">flutter pub get</span>
+        <span class="s">dart run build_runner build</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">flutter pub get</code> can update <code class="language-plaintext highlighter-rouge">pubspec.lock</code> when the selected SDK is incompatible with the locked versions. The SBOM then reflects the newly resolved dependencies, so use a compatible SDK and commit a compatible lockfile for reproducible results.
+The checkout must be able to resolve all dependencies from public package repositories. Android modules and their dependencies are not excluded.
+See <a href="../adoption/#flutter-and-android-sdks">Adoption</a> for providing further versions and how the SDKs are shared between analyses.</p>

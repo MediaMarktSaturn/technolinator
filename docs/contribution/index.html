@@ -1,0 +1,34 @@
+<h1 id="contributing-to-technolinator">Contributing to Technolinator</h1>
+
+<p>Yes, please.</p>
+
+<h2 id="requirements">Requirements</h2>
+
+<ul>
+  <li>JDK 25+</li>
+  <li><a href="https://github.com/CycloneDX/cdxgen">cdxgen</a> needs to be installed and available in $PATH</li>
+  <li><a href="https://github.com/anchore/grype">grype</a> needs to be installed and available in $PATH</li>
+  <li><a href="https://github.com/interlynk-io/sbomqs">sbomqs</a> needs to be installed and available in $PATH</li>
+  <li><a href="https://github.com/owasp-dep-scan/dep-scan">depscan</a> needs to be installed and available in $PATH</li>
+</ul>
+
+<h3 id="installing-the-required-tools">Installing the required tools</h3>
+
+<p><a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/install-requirements.sh">install-requirements.sh</a> installs the latest versions of cdxgen (incl. plugins), grype, sbomqs, depscan and <a href="https://github.com/dragonflyoss/nydus">nydus</a> for Linux and macOS, mirroring the preparation steps of the GitHub Actions workflows.
+It needs <code class="language-plaintext highlighter-rouge">curl</code>, <code class="language-plaintext highlighter-rouge">tar</code>, <code class="language-plaintext highlighter-rouge">node</code>/<code class="language-plaintext highlighter-rouge">npm</code> and <code class="language-plaintext highlighter-rouge">python3</code> and places the binaries (or links to them) into <code class="language-plaintext highlighter-rouge">~/.local/bin</code> by default; npm packages and the depscan virtualenv are kept in <code class="language-plaintext highlighter-rouge">~/.local/share/technolinator</code>.
+Afterwards, make the tools available in your current shell by sourcing <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/update-path.sh">update-path.sh</a>, which adds the install directory to your <code class="language-plaintext highlighter-rouge">$PATH</code> (use the same <code class="language-plaintext highlighter-rouge">BIN_DIR</code> as for the installation, if set):</p>
+
+<div class="language-shell highlighter-rouge"><div class="highlight"><pre class="highlight"><code>./docs/install-requirements.sh
+<span class="nb">source </span>docs/update-path.sh
+</code></pre></div></div>
+
+<p>To make this permanent, source it from your shell profile (e.g. <code class="language-plaintext highlighter-rouge">~/.bashrc</code>) or add the install directory to <code class="language-plaintext highlighter-rouge">$PATH</code> yourself.</p>
+
+<p>Other options:</p>
+
+<div class="language-shell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c"># pin versions, choose another target directory or skip tools if needed</span>
+<span class="nv">BIN_DIR</span><span class="o">=</span>~/bin <span class="nv">GRYPE_VERSION</span><span class="o">=</span>v0.121.3 <span class="nv">SKIP</span><span class="o">=</span><span class="s2">"nydus"</span> ./docs/install-requirements.sh
+<span class="nv">BIN_DIR</span><span class="o">=</span>~/bin <span class="nb">source </span>docs/update-path.sh
+</code></pre></div></div>
+
+<p>See the header of the script for all available options. The versions used by the CI are defined in <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/.github/workflows/ci.yml">.github/workflows/ci.yml</a>.</p>

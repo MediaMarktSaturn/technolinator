@@ -1,9 +1,0 @@
-enable: true
-project:
-  name: awesomeProject
-analysis:
-  location: projectLocation
-  recursive: true
-  evidence: true
-  formulation: true
-  requiredScopeOnly: true

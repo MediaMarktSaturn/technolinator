@@ -1,0 +1,380 @@
+<h1 id="getting-started">Getting started</h1>
+
+<p>This guide takes you from zero to the first analyzed repository: Technolinator running, connected to GitHub and Dependency-Track.</p>
+
+<p>It covers the <strong>minimal viable setup</strong>. Everything else is optional and documented in the <a href="../runtime-config/">runtime</a>, <a href="../deployment-config/">deployment</a> and <a href="../adoption/">adoption</a> docs.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    GH[GitHub] -- webhook events --&gt; T[Technolinator]
+    T -- "SBOM upload" --&gt; DT[Dependency-Track]
+    T -- "commit status, PR comments" --&gt; GH
+</code></pre>
+
+<h2 id="what-you-need">What you need</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Requirement</th>
+      <th>Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>A <a href="https://dependencytrack.org">Dependency-Track</a> instance</td>
+      <td>Technolinator uploads SBOMs to it. See the <a href="https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/dependency-track">Helm chart</a> or the <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/docker-compose.sample.yml">docker compose sample</a></td>
+    </tr>
+    <tr>
+      <td>A GitHub user or organization, where you can register a <strong>GitHub App</strong></td>
+      <td>Technolinator is a GitHub App, see <a href="#2-register-the-github-app">step 2</a> for who is allowed to do what</td>
+    </tr>
+    <tr>
+      <td>A place to run the container image</td>
+      <td>Analysis runs the build tools of the analyzed projects, so plan for disc space, CPU and memory, see <a href="../deployment-config/">Deployment</a></td>
+    </tr>
+    <tr>
+      <td>An HTTPS endpoint for GitHub webhooks to reach Technolinator</td>
+      <td>Not needed for local experiments, see <a href="#5-let-github-reach-technolinator">step 5</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="1-dependency-track-api-key">1. Dependency-Track API key</h2>
+
+<ol>
+  <li>In Dependency-Track go to <em>Administration</em> → <em>Access Management</em> → <em>Teams</em> and create a team, e.g. <code class="language-plaintext highlighter-rouge">technolinator</code>.</li>
+  <li>Give it the permissions <code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code> and <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code>.
+(Derived from the API calls Technolinator makes: BOM upload and processing state, project create/lookup/list and project updates like tags and archiving. <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code> is needed for the latter.)</li>
+  <li>Copy the team’s API key, it’s your <code class="language-plaintext highlighter-rouge">DTRACK_APIKEY</code>.</li>
+</ol>
+
+<p>The reasons for each permission, the affected features and Dependency-Track’s portfolio access control are described in <a href="../dependency-track-access/">Dependency-Track access</a>.</p>
+
+<h2 id="2-register-the-github-app">2. Register the GitHub App</h2>
+
+<p>Technolinator’s own communication with GitHub (receiving events, reading repositories, writing commit statuses and pull request comments) runs as a GitHub App, so you have to register one. This has to be done once, the generic procedure is described in the <a href="https://docs.quarkiverse.io/quarkus-github-app/dev/register-github-app.html">Quarkus GitHub App docs</a>, the values for Technolinator are:</p>
+
+<p>Go to <em>Settings</em> → <em>Developer settings</em> → <em>GitHub Apps</em> → <em>New GitHub App</em>, of your user or of your organization (the app is then owned by it).</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Field</th>
+      <th>Value</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>GitHub App name, Homepage URL</td>
+      <td>Free choice</td>
+    </tr>
+    <tr>
+      <td>Webhook → Active</td>
+      <td>checked</td>
+    </tr>
+    <tr>
+      <td>Webhook URL</td>
+      <td>The public URL Technolinator is reachable at, e.g. <code class="language-plaintext highlighter-rouge">https://technolinator.example.com/</code>, see <a href="#5-let-github-reach-technolinator">step 5</a>. Can be changed later</td>
+    </tr>
+    <tr>
+      <td>Webhook secret</td>
+      <td>A random string, e.g. generated using <code class="language-plaintext highlighter-rouge">openssl rand -hex 20</code>. It’s your <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_WEBHOOK_SECRET</code></td>
+    </tr>
+    <tr>
+      <td>Repository permissions</td>
+      <td><em>Checks</em>: Read and write (not needed with <code class="language-plaintext highlighter-rouge">APP_CHECK_RUN_WRITE_ENABLED=false</code>, see <a href="../analysis/#check-run">check run</a>), <em>Commit statuses</em>: Read and write, <em>Contents</em>: Read-only, <em>Issues</em>: Read and write, <em>Pull requests</em>: Read and write, <em>Metadata</em>: Read-only</td>
+    </tr>
+    <tr>
+      <td>Subscribe to events</td>
+      <td><em>Pull request</em>, <em>Push</em>, <em>Repository</em> and <em>Release</em></td>
+    </tr>
+    <tr>
+      <td>Where can this app be installed</td>
+      <td><em>Only on this account</em> is sufficient for a private deployment</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The permissions and events are the ones listed in <a href="../adoption/#github-app-requirements">Adoption</a>. Mind that changing them later requires every installation to accept the change.</p>
+
+<p>After creating the app:</p>
+
+<ol>
+  <li>Note the numeric <strong>App ID</strong> from the app’s settings page, it’s your <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_APP_ID</code>.</li>
+  <li>In the section <em>Private keys</em> click <em>Generate a private key</em>. The downloaded <code class="language-plaintext highlighter-rouge">.pem</code> file is your <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_PRIVATE_KEY</code>. Keep it safe, it can’t be downloaded again.</li>
+</ol>
+
+<h3 id="install-the-app">Install the app</h3>
+
+<p>An app does nothing, until it is installed: open the app’s settings, <em>Install App</em>, pick the account and choose either <em>All repositories</em> or <em>Only select repositories</em>.
+Technolinator only gets events of, and can only read, repositories that it’s installed for.</p>
+
+<p>Who can do what:</p>
+
+<ul>
+  <li><strong>User account:</strong> you are the owner and can register and install the app on your own repositories.</li>
+  <li><strong>Organization, registering an org-owned app:</strong> requires an organization owner or a member having the <em>GitHub App manager</em> role (granted by an owner).</li>
+  <li><strong>Organization, installing:</strong> requires an organization owner. Other members can <em>request</em> the installation, which an owner has to approve. When the app is already installed, an app manager can maintain its settings.</li>
+  <li>If you may not install the app yourself, send the owner the link to the app and a note about the permissions it needs (see above).</li>
+</ul>
+
+<h2 id="3-minimal-configuration">3. Minimal configuration</h2>
+
+<p>The following values are required, everything else has a sensible default (all options: <a href="../runtime-config/">Runtime configuration</a>):</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Example</th>
+      <th>Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_APP_ID</code></td>
+      <td><code class="language-plaintext highlighter-rouge">123456</code></td>
+      <td>Numeric app id</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_WEBHOOK_SECRET</code></td>
+      <td><code class="language-plaintext highlighter-rouge">5f1c0c8e...</code></td>
+      <td>Exactly the secret configured on the GitHub App</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_PRIVATE_KEY</code></td>
+      <td><code class="language-plaintext highlighter-rouge">"-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----"</code></td>
+      <td>The content of the <code class="language-plaintext highlighter-rouge">.pem</code> file as a single line, newlines written as <code class="language-plaintext highlighter-rouge">\n</code> (see <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/sample.env">sample.env</a>)</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">DTRACK_URL</code></td>
+      <td><code class="language-plaintext highlighter-rouge">https://dtrack.example.com</code></td>
+      <td>With scheme, without trailing slash. Use the address your users reach Dependency-Track at, it’s linked from GitHub commit statuses</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">DTRACK_APIKEY</code></td>
+      <td><code class="language-plaintext highlighter-rouge">odt_xxxxxxxx...</code></td>
+      <td>The API key from <a href="#1-dependency-track-api-key">step 1</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Technolinator derives the API address from <code class="language-plaintext highlighter-rouge">DTRACK_URL</code> (<code class="language-plaintext highlighter-rouge">${DTRACK_URL}/api/v1</code>). If it should reach Dependency-Track by another, e.g. cluster-internal, address, additionally set <code class="language-plaintext highlighter-rouge">DTRACK_API_URL=http://dtrack-apiserver:8080/api/v1</code>.</p>
+
+<p>Some more examples for formats of frequently used options:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Example</th>
+      <th>Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">APP_ENABLED_REPOS</code></td>
+      <td><code class="language-plaintext highlighter-rouge">repo-a,repo-b</code></td>
+      <td>Comma separated repository names, without owner. Empty: all repositories the app is installed for. Recommended to limit while trying out</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">APP_ANALYSIS_TIMEOUT</code></td>
+      <td><code class="language-plaintext highlighter-rouge">60M</code></td>
+      <td>Duration, <code class="language-plaintext highlighter-rouge">30S</code>, <code class="language-plaintext highlighter-rouge">60M</code>, <code class="language-plaintext highlighter-rouge">2H</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_LOG_CONSOLE_JSON</code></td>
+      <td><code class="language-plaintext highlighter-rouge">false</code></td>
+      <td>Readable text logs instead of JSON, see <a href="#logging">logging</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="optional-github_token">Optional: GITHUB_TOKEN</h3>
+
+<p>All of Technolinator’s own GitHub communication uses the authentication of the GitHub App installation, so a <code class="language-plaintext highlighter-rouge">GITHUB_TOKEN</code> is <strong>not required</strong>.
+But the GitHub App authentication can’t be handed over to the tools Technolinator runs, so providing a token is recommended in addition. It’s used for</p>
+
+<ul>
+  <li>cloning/fetching private dependencies, e.g. <code class="language-plaintext highlighter-rouge">go</code> modules from private repositories, and</li>
+  <li>the GitHub API requests of cdxgen, e.g. fetching license information, which then run against the much higher quota of an authenticated user.</li>
+</ul>
+
+<p>The token needs read access to the repositories only: the <code class="language-plaintext highlighter-rouge">repo</code> scope for a classic personal access token, or read-only <em>Contents</em> access for a fine-grained one.</p>
+
+<h3 id="where-to-put-the-configuration">Where to put the configuration</h3>
+
+<p>Technolinator is a <a href="https://quarkus.io">Quarkus</a> application, so any <a href="https://quarkus.io/guides/config-reference">Quarkus configuration source</a> works. The most useful are:</p>
+
+<ul>
+  <li><strong>Environment variables</strong>, e.g. <code class="language-plaintext highlighter-rouge">docker run -e</code>, a Kubernetes <code class="language-plaintext highlighter-rouge">Secret</code>/<code class="language-plaintext highlighter-rouge">ConfigMap</code>, or <code class="language-plaintext highlighter-rouge">environment</code>/<code class="language-plaintext highlighter-rouge">env_file</code> of docker compose.</li>
+  <li><strong>A <code class="language-plaintext highlighter-rouge">.env</code> file</strong> in the working directory of the app, that’s <code class="language-plaintext highlighter-rouge">/data</code> in the container image. It keeps secrets out of your compose/manifest files and is the easiest way to provide the multi-line private key.</li>
+  <li><strong>Java system properties</strong>, e.g. <code class="language-plaintext highlighter-rouge">-Dapp.analysis_timeout=30M</code> via <code class="language-plaintext highlighter-rouge">JAVA_OPTIONS</code>, and a <code class="language-plaintext highlighter-rouge">config/application.properties</code> file below the working directory.</li>
+</ul>
+
+<p>If a parameter is given more than once, system properties win over environment variables, which win over <code class="language-plaintext highlighter-rouge">.env</code>, which wins over <code class="language-plaintext highlighter-rouge">config/application.properties</code>.
+Mind to keep secrets away from your logs: the default <code class="language-plaintext highlighter-rouge">SENSITIVE_ENV_VARS</code> already covers the ones listed above.</p>
+
+<h2 id="4-run-it">4. Run it</h2>
+
+<div class="language-shell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c"># technolinator.env contains the values from step 3, readable for the app user (uid 201)</span>
+docker run <span class="nt">-d</span> <span class="nt">--name</span> technolinator <span class="nt">-p</span> 8080:8080 <span class="se">\</span>
+  <span class="nt">-v</span> <span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/technolinator.env:/data/.env:ro"</span> <span class="se">\</span>
+  <span class="nt">-v</span> technolinator-data:/data <span class="se">\</span>
+  ghcr.io/mediamarktsaturn/technolinator:VERSION
+</code></pre></div></div>
+
+<p>Replace <code class="language-plaintext highlighter-rouge">VERSION</code> with the <a href="https://github.com/MediaMarktSaturn/technolinator/releases">latest release</a> (without the leading <code class="language-plaintext highlighter-rouge">v</code>); <code class="language-plaintext highlighter-rouge">fat-VERSION</code> is the image containing even more SDKs, like Swift.
+The volume keeps the build tool caches of analyses between restarts; it’s optional, but saves a lot of time and traffic.</p>
+
+<blockquote>
+  <p><code class="language-plaintext highlighter-rouge">docker run --env-file</code> doesn’t strip quotes or resolve <code class="language-plaintext highlighter-rouge">\n</code>, so it isn’t suitable for the private key. Use the mounted <code class="language-plaintext highlighter-rouge">.env</code> file shown above, or <code class="language-plaintext highlighter-rouge">docker compose</code>’s <code class="language-plaintext highlighter-rouge">env_file</code>, which does.</p>
+</blockquote>
+
+<p><strong>Docker compose:</strong> if you don’t have Dependency-Track yet, the <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/docker-compose.sample.yml">docker compose sample</a> runs the whole stack (Traefik with TLS, Dependency-Track, PostgreSQL and Technolinator). Copy it together with <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/sample.env">sample.env</a>, adjust the domain and secrets and start <code class="language-plaintext highlighter-rouge">dtrack-apiserver</code> first, to create the API key (<a href="#1-dependency-track-api-key">step 1</a>), put it to the env file and then start the rest.
+The sample is a starting point, not a hardened production setup.</p>
+
+<p><strong>Kubernetes:</strong> see <a href="../deployment-config/">Deployment configuration</a>.</p>
+
+<h2 id="5-let-github-reach-technolinator">5. Let GitHub reach Technolinator</h2>
+
+<p>GitHub delivers events by calling the webhook URL of your GitHub App.</p>
+
+<h3 id="internet-exposed-endpoint-regular-setup">Internet-exposed endpoint (regular setup)</h3>
+
+<p>Run Technolinator behind a reverse proxy/ingress with TLS, forwarding to port <code class="language-plaintext highlighter-rouge">8080</code> (<code class="language-plaintext highlighter-rouge">PORT</code>), and enter its public URL as <em>Webhook URL</em> of the GitHub App. <strong>No webhook forwarding service like smee.io is needed in this setup.</strong></p>
+
+<ul>
+  <li>The webhook is served on the root path <code class="language-plaintext highlighter-rouge">/</code> by default. Another path can be configured by <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_WEBHOOK_URL_PATH</code>, or stripped by the proxy, like the docker compose sample does for <code class="language-plaintext highlighter-rouge">/technohook</code>.</li>
+  <li>Allow request bodies of about 5 MB, push payloads can get that big.</li>
+  <li>Only route the webhook to the outside: <code class="language-plaintext highlighter-rouge">/q/*</code> (health, metrics), <code class="language-plaintext highlighter-rouge">/analyze</code> and <code class="language-plaintext highlighter-rouge">/housekeeping</code> shouldn’t be reachable from the internet, see the ingress example in <a href="../deployment-config/">Deployment configuration</a>.</li>
+</ul>
+
+<h3 id="local-setup-without-inbound-connections">Local setup without inbound connections</h3>
+
+<p>When your machine can’t be reached from the internet, GitHub’s events have to be forwarded to it:</p>
+
+<ul>
+  <li><a href="https://smee.io">smee.io</a>: create a channel, enter its URL as <em>Webhook URL</em> of the GitHub App and set <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_WEBHOOK_PROXY_URL</code> to it. The Quarkus GitHub App extension connects to smee itself, there’s no smee client to install.
+Since smee doesn’t forward payloads unmodified, the extension skips the webhook signature check, but only in dev mode. So this fits running Technolinator from source with <code class="language-plaintext highlighter-rouge">mvn quarkus:dev</code> (see <a href="../contribution/">Contribution</a>), not the container image.</li>
+  <li>To try the <strong>container image</strong> locally, use a tunnel like <a href="https://ngrok.com">ngrok</a> (with a named domain) or Cloudflare Tunnel and enter its public URL as <em>Webhook URL</em>.</li>
+</ul>
+
+<h2 id="6-verify">6. Verify</h2>
+
+<ol>
+  <li>Check the app is up: <code class="language-plaintext highlighter-rouge">curl http://localhost:8080/q/health/ready</code>.</li>
+  <li>In the GitHub App settings, tab <em>Advanced</em> → <em>Recent Deliveries</em> lists all webhook calls with their response. Use <em>Redeliver</em> to repeat one.</li>
+  <li>Push to the default branch of a repository the app is installed for. The log should tell:
+    <div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>Ref refs/heads/main of repository https://api.github.com/repos/&lt;owner&gt;/&lt;repo&gt; eligible for analysis
+...
+Handling completed for ref refs/heads/main of repository ...
+</code></pre></div>    </div>
+  </li>
+  <li>Dependency-Track now has a project named like the repository, and the commit shows a <em>Supply Chain Security</em> status.</li>
+  <li>Open a pull request: a comment with the vulnerability report appears (pull requests of bots are ignored by default).</li>
+</ol>
+
+<p>Only pushes to the <strong>default branch</strong> are analyzed and uploaded by default; other branches are ignored. Pull requests get a vulnerability report but aren’t uploaded to Dependency-Track. Both can be changed, see <a href="../analysis/#branches">Branches</a>.
+Per-repository behavior can be tuned by <a href="../repository-config/"><code class="language-plaintext highlighter-rouge">.github/technolinator.yml</code></a>.</p>
+
+<h2 id="logging">Logging</h2>
+
+<p>Technolinator logs to the console, as JSON by default. Every push event received is noted, and the output of the analysis tools as well. Configure it like any Quarkus app, see the <a href="https://quarkus.io/guides/logging">Quarkus logging guide</a>:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Goal</th>
+      <th>Configuration</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Readable text instead of JSON</td>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_LOG_CONSOLE_JSON=false</code></td>
+    </tr>
+    <tr>
+      <td>More verbose log</td>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_LOG_LEVEL=DEBUG</code>, or just for Technolinator: <code class="language-plaintext highlighter-rouge">QUARKUS_LOG_CATEGORY__COM_MEDIAMARKTSATURN_TECHNOLINATOR__LEVEL=DEBUG</code></td>
+    </tr>
+    <tr>
+      <td>Output of cdxgen, grype and friends</td>
+      <td><code class="language-plaintext highlighter-rouge">APP_PROCESS_LOGLEVEL=DEBUG</code> and <code class="language-plaintext highlighter-rouge">CDXGEN_DEBUG=true</code></td>
+    </tr>
+    <tr>
+      <td>Log to a file</td>
+      <td><code class="language-plaintext highlighter-rouge">QUARKUS_LOG_FILE_ENABLE=true</code> and <code class="language-plaintext highlighter-rouge">QUARKUS_LOG_FILE_PATH=/data/technolinator.log</code>, see the <a href="https://quarkus.io/guides/logging#quarkus-log-logging-log-config_quarkus.log.file-handlers-file-handlers">file handler options</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>On container platforms we recommend collecting stdout with the log collector of your platform; for small setups e.g. <a href="https://grafana.com/oss/loki/">Grafana Loki</a> is a lightweight option.
+Metrics and a Grafana dashboard are described in <a href="../runtime-config/#observability">Runtime configuration</a>.</p>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Symptom</th>
+      <th>Check</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Startup fails complaining about an unresolved/missing property</td>
+      <td>One of the <a href="#3-minimal-configuration">minimal parameters</a> isn’t provided. The message names it. Check the <code class="language-plaintext highlighter-rouge">.env</code> file is mounted into the working directory <code class="language-plaintext highlighter-rouge">/data</code> and readable</td>
+    </tr>
+    <tr>
+      <td>Startup or authentication fails because of the private key</td>
+      <td>The key must be the full PEM content, including the <code class="language-plaintext highlighter-rouge">-----BEGIN</code>/<code class="language-plaintext highlighter-rouge">-----END</code> lines, newlines written as <code class="language-plaintext highlighter-rouge">\n</code> on a single line, without stray quotes or spaces</td>
+    </tr>
+    <tr>
+      <td>No log output on a push</td>
+      <td><em>Recent Deliveries</em> of the GitHub App: wrong webhook URL/path, unreachable endpoint, or deliveries being rejected because the webhook secret differs from <code class="language-plaintext highlighter-rouge">QUARKUS_GITHUB_APP_WEBHOOK_SECRET</code></td>
+    </tr>
+    <tr>
+      <td>Event arrives, but the repository isn’t analyzed</td>
+      <td>Log says <em>excluded by global config</em>: <code class="language-plaintext highlighter-rouge">APP_ENABLED_REPOS</code>. <em>Disabled by repo config</em>: <code class="language-plaintext highlighter-rouge">enable: false</code> in <code class="language-plaintext highlighter-rouge">.github/technolinator.yml</code>. <em>not eligible</em>: push wasn’t to the default branch, nor to a branch matching <code class="language-plaintext highlighter-rouge">APP_BRANCHES_ANALYZE_PATTERN</code></td>
+    </tr>
+    <tr>
+      <td>No event arrives for a repository</td>
+      <td>The app isn’t installed for that repository (<em>Only select repositories</em>), or the event (<em>Push</em>, <em>Pull request</em>, <em>Repository</em>, <em>Release</em>) isn’t subscribed</td>
+    </tr>
+    <tr>
+      <td>Analysis runs, but the upload to Dependency-Track fails</td>
+      <td><code class="language-plaintext highlighter-rouge">DTRACK_URL</code>/<code class="language-plaintext highlighter-rouge">DTRACK_API_URL</code> reachable from within the container, API key valid and its team having the <a href="#1-dependency-track-api-key">permissions</a></td>
+    </tr>
+    <tr>
+      <td>No commit status</td>
+      <td>The app needs <em>Commit statuses: Read and write</em>; <code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_WRITE_ENABLED</code> must not be <code class="language-plaintext highlighter-rouge">false</code>. Pull-requests get a check run instead, see the next row</td>
+    </tr>
+    <tr>
+      <td>No check run on pull-requests</td>
+      <td>The app needs <em>Checks: Read and write</em>, which existing installations have to accept again; until then, pull-requests get the commit status and the log tells <em>the app lacks the permission ‘Checks: Read and write’</em>. <code class="language-plaintext highlighter-rouge">APP_CHECK_RUN_WRITE_ENABLED</code> must not be <code class="language-plaintext highlighter-rouge">false</code> (pull-requests get the commit status then). Other failures are logged as <em>Could not set commit … check run</em>. See <a href="../analysis/#check-run">Check run</a></td>
+    </tr>
+    <tr>
+      <td>No pull request comment</td>
+      <td>The app needs <em>Pull requests: Read and write</em>; check <code class="language-plaintext highlighter-rouge">APP_PULL_REQUESTS_ENABLED</code>, and that the author isn’t a bot (<code class="language-plaintext highlighter-rouge">APP_PULL_REQUESTS_IGNORE_BOTS</code>)</td>
+    </tr>
+    <tr>
+      <td>Analyses are killed or time out</td>
+      <td>Give the container more memory/CPU, see <a href="../deployment-config/">Deployment</a>, or raise <code class="language-plaintext highlighter-rouge">APP_ANALYSIS_TIMEOUT</code></td>
+    </tr>
+    <tr>
+      <td>Java stack traces are hard to read</td>
+      <td>Switch to text logging with <code class="language-plaintext highlighter-rouge">QUARKUS_LOG_CONSOLE_JSON=false</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="where-to-go-next">Where to go next</h2>
+
+<ul>
+  <li><a href="../repository-config/">Repository specific configuration</a>: tune the analysis per repository</li>
+  <li><a href="../runtime-config/">Runtime configuration</a>: all parameters</li>
+  <li><a href="../analysis/">Analysis</a>: <a href="../analysis/#manual-analysis">triggering an analysis manually</a> and <a href="../analysis/#failure-reporting">failure reporting</a></li>
+  <li><a href="../adoption/">Adoption</a>: private artifact repositories, JDK versions and other customization of the image</li>
+  <li><a href="../housekeeping/">Housekeeping</a>: automatic cleanup of Dependency-Track</li>
+</ul>

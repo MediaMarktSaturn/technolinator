@@ -1,0 +1,270 @@
+<h1 id="dependency-track-access">Dependency-Track access</h1>
+
+<p>Technolinator talks to the <a href="https://dependencytrack.org">Dependency-Track</a> REST API with a <strong>single API key</strong> (<code class="language-plaintext highlighter-rouge">DTRACK_APIKEY</code>), sent as <code class="language-plaintext highlighter-rouge">X-API-Key</code> header. There is no other credential and no access to Dependency-Track’s database.
+This page lists what that key needs to be allowed to do, and why.</p>
+
+<h2 id="tldr">TL;DR</h2>
+
+<p>Create a <strong>team</strong> (e.g. <code class="language-plaintext highlighter-rouge">technolinator</code>) with the following permissions and use its API key:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Permission</th>
+      <th>Required</th>
+      <th>Needed for</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code></td>
+      <td>always</td>
+      <td>uploading SBOMs, polling their processing state</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code></td>
+      <td>always</td>
+      <td>uploads create the project on the fly (<code class="language-plaintext highlighter-rouge">autoCreate=true</code>)</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+      <td>always</td>
+      <td>looking up and listing projects, reading their children and metrics</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+      <td>always</td>
+      <td>parent projects, project metadata (tags, references, description), archiving, renaming</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Nothing else is required, in particular <strong>no</strong> <code class="language-plaintext highlighter-rouge">ACCESS_MANAGEMENT</code>, <code class="language-plaintext highlighter-rouge">SYSTEM_CONFIGURATION</code>, <code class="language-plaintext highlighter-rouge">VULNERABILITY_MANAGEMENT</code>, <code class="language-plaintext highlighter-rouge">POLICY_MANAGEMENT</code> or <code class="language-plaintext highlighter-rouge">VIEW_VULNERABILITY</code>. Don’t use an administrator key.</p>
+
+<h2 id="setup">Setup</h2>
+
+<ol>
+  <li>In Dependency-Track go to <em>Administration</em> → <em>Access Management</em> → <em>Teams</em>, create a team, e.g. <code class="language-plaintext highlighter-rouge">technolinator</code>.</li>
+  <li>Under <em>Permissions</em> of the team add <code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code> and <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code>.</li>
+  <li>Under <em>API Keys</em> of the team create a key and configure it as <code class="language-plaintext highlighter-rouge">DTRACK_APIKEY</code> (keep it secret, it is listed in <code class="language-plaintext highlighter-rouge">SENSITIVE_ENV_VARS</code> and so not handed to cdxgen and the build tools of analyzed repositories).</li>
+  <li>If Dependency-Track runs with <strong>portfolio access control</strong>, see <a href="#portfolio-access-control">below</a>.</li>
+</ol>
+
+<p>Dependency-Track versions: the permission names above are those of Dependency-Track 4.x. Technolinator logs a warning once per endpoint if Dependency-Track flags it as deprecated (<code class="language-plaintext highlighter-rouge">X-API-Deprecated</code>).</p>
+
+<h2 id="api-calls-and-the-permissions-they-need">API calls and the permissions they need</h2>
+
+<p>All paths are relative to <code class="language-plaintext highlighter-rouge">DTRACK_API_URL</code> (default <code class="language-plaintext highlighter-rouge">${DTRACK_URL}/api/v1</code>).</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Call</th>
+      <th>Used for</th>
+      <th>Permission</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">POST /bom</code></td>
+      <td>SBOM upload of every analysis of the default branch (and of branches / pull-requests, if enabled), with <code class="language-plaintext highlighter-rouge">autoCreate=true</code></td>
+      <td><code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code> (for creating the project)</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">GET /event/token/{uuid}</code></td>
+      <td>waiting until Dependency-Track has processed the uploaded BOM, before the metadata is written</td>
+      <td><code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">GET /project/lookup</code></td>
+      <td>finding a project by name and version (parent projects, uploads of branches)</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">GET /project</code>, <code class="language-plaintext highlighter-rouge">GET /project/concise</code></td>
+      <td>finding the projects of a repository (renames, archiving, releases), listing all projects for the housekeeping</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">GET /project/{uuid}</code>, <code class="language-plaintext highlighter-rouge">GET /project/{uuid}/children</code></td>
+      <td>reading a project and its hierarchy, the uploaded projects for the commit status metrics</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">GET /metrics/project/{uuid}/current</code></td>
+      <td>risk score and vulnerability counts for the commit status of the default branch (<code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_DTRACK_METRICS_ENABLED</code>)</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">PUT /project</code></td>
+      <td>creating the parent project of multi-module repositories</td>
+      <td><code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">PATCH /project/{uuid}</code></td>
+      <td>description (commit), tags, external references, parent, latest version, <code class="language-plaintext highlighter-rouge">active</code> (archiving / reactivating), renaming</td>
+      <td><code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Technolinator never deletes projects or components, doesn’t change policies, notifications, analyzers or any other configuration, and doesn’t read findings or components — vulnerabilities shown in pull-request comments come from the analysis tool (depscan/grype), not from Dependency-Track.</p>
+
+<h2 id="which-features-need-what">Which features need what</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Feature</th>
+      <th>Permissions</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>SBOM upload of the default branch</td>
+      <td><code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code>, <code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code></td>
+    </tr>
+    <tr>
+      <td>Project description, tags, repository references; parent projects of multi-module repositories</td>
+      <td>+ <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code>, <code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td>Links to the projects in commit statuses and pull-request comments</td>
+      <td>none, built from <code class="language-plaintext highlighter-rouge">DTRACK_URL</code></td>
+    </tr>
+    <tr>
+      <td>Risk score and vulnerabilities in the commit status of the default branch</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code></td>
+    </tr>
+    <tr>
+      <td>Versions of branches and pull-requests (<a href="../analysis/#branches">Branches</a>)</td>
+      <td>like the default branch</td>
+    </tr>
+    <tr>
+      <td>Release tags on projects (<code class="language-plaintext highlighter-rouge">release</code> event)</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code>, <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+    </tr>
+    <tr>
+      <td>Renaming / archiving of projects with the repository (<code class="language-plaintext highlighter-rouge">repository</code> events)</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code>, <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+    </tr>
+    <tr>
+      <td><a href="../housekeeping/">Housekeeping</a></td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code>, <code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="portfolio-access-control">Portfolio access control</h2>
+
+<p>If <em>Portfolio Access Control</em> is enabled in Dependency-Track (<em>Administration</em> → <em>General</em> → <em>Access Control</em>), a team only sees and changes the projects assigned to it:</p>
+
+<ul>
+  <li>Projects <strong>created by Technolinator</strong> with its key belong to its team (Dependency-Track assigns the creating team); check this in your version.</li>
+  <li>Projects that already exist, e.g. created by a CI job with another team’s key, or by a person, are <strong>invisible</strong> to Technolinator until its team is added to them (<em>Project</em> → <em>Access</em>). Expect failing uploads or projects missing from lookups and the housekeeping otherwise.</li>
+  <li>Parent projects and the children Technolinator should group below them need to be accessible to its team as well.</li>
+</ul>
+
+<p>If you don’t need access control, leave it disabled; if you do, make sure the team of Technolinator is assigned to every project it should maintain.</p>
+
+<h2 id="network-access">Network access</h2>
+
+<p>Technolinator needs to reach <code class="language-plaintext highlighter-rouge">DTRACK_API_URL</code> (HTTP(S), no inbound connection from Dependency-Track is required). It can be an internal address, e.g. <code class="language-plaintext highlighter-rouge">http://dtrack-apiserver:8080/api/v1</code>, while <code class="language-plaintext highlighter-rouge">DTRACK_URL</code> stays the address your users reach Dependency-Track at, as it is linked from GitHub.
+cdxgen, which creates the SBOM, doesn’t talk to Dependency-Track: the upload is done by Technolinator itself.</p>
+
+<h2 id="verifying-and-troubleshooting">Verifying and troubleshooting</h2>
+
+<p>You can check the key with a read call:</p>
+
+<div class="language-shell highlighter-rouge"><div class="highlight"><pre class="highlight"><code>curl <span class="nt">-sS</span> <span class="nt">-o</span> /dev/null <span class="nt">-w</span> <span class="s1">'%{http_code}\n'</span> <span class="nt">-H</span> <span class="s2">"X-API-Key: </span><span class="nv">$DTRACK_APIKEY</span><span class="s2">"</span> <span class="s2">"</span><span class="nv">$DTRACK_API_URL</span><span class="s2">/project?pageSize=1"</span>
+</code></pre></div></div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Response / symptom</th>
+      <th>Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">401</code></td>
+      <td>API key unknown, revoked or with stray whitespace/quotes</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">403</code> on <code class="language-plaintext highlighter-rouge">GET /project...</code></td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code> is missing (or the project isn’t accessible to the team, see <a href="#portfolio-access-control">access control</a>)</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">403</code> on <code class="language-plaintext highlighter-rouge">POST /bom</code></td>
+      <td><code class="language-plaintext highlighter-rouge">BOM_UPLOAD</code> missing, or <code class="language-plaintext highlighter-rouge">PROJECT_CREATION_UPLOAD</code> missing while the project doesn’t exist yet</td>
+    </tr>
+    <tr>
+      <td>Upload works, but projects have no tags / references / parent, log shows failures of <code class="language-plaintext highlighter-rouge">PATCH /project/...</code> or <code class="language-plaintext highlighter-rouge">PUT /project</code></td>
+      <td><code class="language-plaintext highlighter-rouge">PORTFOLIO_MANAGEMENT</code> is missing</td>
+    </tr>
+    <tr>
+      <td>Housekeeping fails to list projects, the run is aborted</td>
+      <td><code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code> is missing, or the team can’t see all projects (access control)</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Failed uploads are logged by Technolinator, and reported to the repository if it can fix the cause, see <a href="../analysis/#failure-reporting">Failure reporting</a>.</p>
+
+<h3 id="what-is-logged">What is logged</h3>
+
+<p>Every failing Dependency-Track call is logged with the HTTP status and the response body of Dependency-Track (<code class="language-plaintext highlighter-rouge">ERROR</code>/<code class="language-plaintext highlighter-rouge">WARN</code>, e.g. <code class="language-plaintext highlighter-rouge">Failed to get metrics of project ..., status: 403, message: ...</code>), so a missing permission shows as a <code class="language-plaintext highlighter-rouge">401</code>/<code class="language-plaintext highlighter-rouge">403</code> there. Note that a <code class="language-plaintext highlighter-rouge">403</code> is only logged as such, there’s no extra hint about the missing permission, check it against the <a href="#api-calls-and-the-permissions-they-need">table above</a>.</p>
+
+<p>With <a href="#portfolio-access-control">portfolio access control</a>, Dependency-Track doesn’t answer with an error for projects the team can’t access, it just leaves them out of listings. Fetching a single project it can’t access fails with <code class="language-plaintext highlighter-rouge">403</code> instead, which is how the update of the commit status (below) gets its projects, so a lack of access shows up there as <code class="language-plaintext highlighter-rouge">Failed to get project ..., status: 403</code>.</p>
+
+<p>The update of the commit status with the Dependency-Track metrics (<code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_DTRACK_METRICS_*</code>, see <a href="../analysis/#commit-status">Commit status</a>) logs, per default branch analysis:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Log message (<code class="language-plaintext highlighter-rouge">com.mediamarktsaturn.technolinator.status.CommitStatusMetricsUpdater</code>)</th>
+      <th>Level</th>
+      <th>Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Will add the Dependency-Track metrics to the commit status ...</code></td>
+      <td>INFO</td>
+      <td>the update is scheduled, the first attempt follows after <code class="language-plaintext highlighter-rouge">..._INITIAL_DELAY</code> (5 minutes)</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Attempt n ...: m of the n uploaded project(s) [...] don't exist anymore or are archived, giving up</code></td>
+      <td>WARN</td>
+      <td>the projects uploaded by the analysis were deleted or archived meanwhile</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Attempt n ...: metrics of its n uploaded project(s) are not current yet</code></td>
+      <td>INFO</td>
+      <td>Dependency-Track didn’t calculate its metrics after processing the last BOM yet, retried later</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Failed to get project ..., status: ...</code> (<code class="language-plaintext highlighter-rouge">DependencyTrackClient</code>)</td>
+      <td>ERROR</td>
+      <td>an uploaded project can’t be fetched, e.g. <code class="language-plaintext highlighter-rouge">403</code> for lack of <code class="language-plaintext highlighter-rouge">VIEW_PORTFOLIO</code> or access</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Could not add the Dependency-Track metrics ..., will try again</code></td>
+      <td>WARN</td>
+      <td>a request to GitHub or Dependency-Track failed, with the cause, e.g. the <code class="language-plaintext highlighter-rouge">403</code> of the latter</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Adding the Dependency-Track metrics to the commit status ...</code></td>
+      <td>INFO</td>
+      <td>success</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">Giving up on adding the Dependency-Track metrics ...</code></td>
+      <td>INFO</td>
+      <td><code class="language-plaintext highlighter-rouge">..._MAX_AGE</code> passed without success</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>If none of them shows up after an analysis of the default branch, the update wasn’t scheduled: it needs <code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_DTRACK_METRICS_ENABLED</code>, commit status writing enabled, and a successful <em>SBOM available</em> status. It’s kept in memory only, so a restart of Technolinator also ends it.</p>

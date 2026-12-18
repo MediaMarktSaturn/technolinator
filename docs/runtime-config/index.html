@@ -1,0 +1,297 @@
+<h1 id="runtime-configuration">Runtime Configuration</h1>
+
+<p>Technolinator is available as container image: <code class="language-plaintext highlighter-rouge">ghcr.io/mediamarktsaturn/technolinator:VERSION</code> <img src="https://img.shields.io/github/v/release/MediaMarktSaturn/technolinator?label=latest%20version&amp;sort=semver&amp;style=flat-square" alt="GitHub release (latest SemVer)" />
+There is in addition a container image tagged with <code class="language-plaintext highlighter-rouge">fat-VERSION</code> containing even or SDKs (like Swift).</p>
+
+<p>You can run it by providing the minimal configuration values as listed below, the <a href="../getting-started/">getting started guide</a> walks you through it step by step, including examples of the formats. Please have a look to the <a href="../adoption/">adoption doc</a> as well to fine tune the image to your needs.</p>
+
+<p>Technolinator is configured via the following parameter which can either be provided via ENV, or be put in a <code class="language-plaintext highlighter-rouge">.env</code> file in the apps working directory. As a Quarkus application, any other <a href="https://quarkus.io/guides/config-reference">Quarkus configuration source</a> works as well; see <a href="../getting-started/#where-to-put-the-configuration">Getting started</a>.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Default</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>PORT</td>
+      <td>8080</td>
+      <td>Http port to listen to for GitHub Webhook events</td>
+    </tr>
+    <tr>
+      <td>QUARKUS_GITHUB_APP_APP_ID</td>
+      <td> </td>
+      <td>Created during app creation on GitHub</td>
+    </tr>
+    <tr>
+      <td>QUARKUS_GITHUB_APP_WEBHOOK_SECRET</td>
+      <td> </td>
+      <td>Created during app creation on GitHub</td>
+    </tr>
+    <tr>
+      <td>QUARKUS_GITHUB_APP_PRIVATE_KEY</td>
+      <td> </td>
+      <td>Created during app creation on GitHub</td>
+    </tr>
+    <tr>
+      <td>GITHUB_TOKEN</td>
+      <td> </td>
+      <td>Optional. Raises GH api quota for cdxgen and enables <code class="language-plaintext highlighter-rouge">go mod</code> projects</td>
+    </tr>
+    <tr>
+      <td>DTRACK_APIKEY</td>
+      <td> </td>
+      <td>API key to access Dependency-Track, its team needs specific <a href="../dependency-track-access/">permissions</a></td>
+    </tr>
+    <tr>
+      <td>DTRACK_URL</td>
+      <td> </td>
+      <td>Baseurl of Dependency-Track, should be the external url available to DTrack users since used for GitHub commit status comments as well</td>
+    </tr>
+    <tr>
+      <td>DTRACK_API_URL</td>
+      <td>${DTRACK_URL}/api/v1</td>
+      <td>Url to access Dependency-Track API, can be overwritten for e.g. using an internal endpoint instead of the public one of $DTRACK_URL</td>
+    </tr>
+    <tr>
+      <td>DTRACK_BOM_PROCESSING_TIMEOUT_SECONDS</td>
+      <td>300</td>
+      <td>Max time to wait for Dependency-Track to finish processing an uploaded BOM before project metadata (tags, external references) is written. Dependency-Track overwrites metadata while processing</td>
+    </tr>
+    <tr>
+      <td>DTRACK_BOM_PROCESSING_POLL_INTERVAL_MILLIS</td>
+      <td>2000</td>
+      <td>Polling interval for the BOM processing state, also base delay for retrying failed project metadata updates</td>
+    </tr>
+    <tr>
+      <td>CDXGEN_USE_GOSUM</td>
+      <td>false</td>
+      <td>see <a href="https://github.com/CycloneDX/cdxgen#environment-variables">cdxgen</a></td>
+    </tr>
+    <tr>
+      <td>CDXGEN_GO_FLAGS</td>
+      <td>-e</td>
+      <td>Passed as <code class="language-plaintext highlighter-rouge">GOFLAGS</code> to cdxgen (and thus all <code class="language-plaintext highlighter-rouge">go</code> calls). <code class="language-plaintext highlighter-rouge">-e</code> lets <code class="language-plaintext highlighter-rouge">go list</code> tolerate unresolvable packages, e.g. generated sources that are not committed. Can be overridden per repository via <code class="language-plaintext highlighter-rouge">env: GOFLAGS</code></td>
+    </tr>
+    <tr>
+      <td>CDXGEN_REQUIRED_SCOPE_ONLY_DEFAULT</td>
+      <td>false</td>
+      <td>Only include <em>required</em> scope to created BOM (exclude test scope)</td>
+    </tr>
+    <tr>
+      <td>CDXGEN_EVIDENCE_DEFAULT</td>
+      <td>false</td>
+      <td>Create sbom with evidence (slows down the process)</td>
+    </tr>
+    <tr>
+      <td>CDXGEN_FORMULATION_DEFAULT</td>
+      <td>false</td>
+      <td>Generate formulation section using git metadata.</td>
+    </tr>
+    <tr>
+      <td>ANALYSIS_RECURSIVE_DEFAULT</td>
+      <td>true</td>
+      <td>default value for the <code class="language-plaintext highlighter-rouge">analysis.recursvie</code> config</td>
+    </tr>
+    <tr>
+      <td>APP_CLEAN_WRAPPER_SCRIPTS</td>
+      <td>false</td>
+      <td>Remove wrapper scripts like gradlew or mvnw for not downloading these tools</td>
+    </tr>
+    <tr>
+      <td>APP_PREPARE_ENABLED</td>
+      <td>true</td>
+      <td>Run the <code class="language-plaintext highlighter-rouge">prepare</code> scripts of repositories ahead of cdxgen, see <a href="../repository-config/#prepare">repository config</a>. The scripts are not sandboxed, and never run for pull-requests of forks; if off, they are skipped</td>
+    </tr>
+    <tr>
+      <td>APP_ANALYSIS_TIMEOUT</td>
+      <td>60M</td>
+      <td>Maximal duration of an analysis before getting aborted</td>
+    </tr>
+    <tr>
+      <td>APP_ENABLED_REPOS</td>
+      <td> </td>
+      <td>Comma separated list of repo names that should be analyzed; all if empty</td>
+    </tr>
+    <tr>
+      <td>APP_PROCESS_LOGLEVEL</td>
+      <td>INFO</td>
+      <td>Log config for OS commands like ‘cdxgen’, set to ‘DEBUG’ to see the output of every process; the complete output of failed processes is always logged as warning</td>
+    </tr>
+    <tr>
+      <td>SENSITIVE_ENV_VARS</td>
+      <td>see <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/src/main/docker/Dockerfile">Dockerfile</a></td>
+      <td>Comma separated list of env var names, that must not be logged</td>
+    </tr>
+    <tr>
+      <td>ALLOWED_ENV_SUBSTITUTIONS</td>
+      <td>see <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/src/main/docker/Dockerfile">Dockerfile</a></td>
+      <td>Comma separated list of env var names, that can be used in repo config</td>
+    </tr>
+    <tr>
+      <td>APP_CDXGEN_INHERITED_ENV</td>
+      <td> </td>
+      <td>Comma separated list of env var names (or prefixes with trailing <code class="language-plaintext highlighter-rouge">*</code>) handed down from Technolinators ENV to cdxgen and its build tools, in addition to the built-in minimal set, see <a href="../analysis/#environment-of-cdxgen">Analysis</a></td>
+    </tr>
+    <tr>
+      <td>GRYPE_TEMPLATE</td>
+      <td>see <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/src/main/docker/Dockerfile">Dockerfile</a></td>
+      <td>Template to be used by grype for vulnerability reports in pull-requests</td>
+    </tr>
+    <tr>
+      <td>DEPSCAN_TEMPLATE</td>
+      <td>see <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/src/main/docker/Dockerfile">Dockerfile</a></td>
+      <td>Template to be used by depscan for vulnerability reports in pull-requests</td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_IGNORE_BOTS</td>
+      <td>true</td>
+      <td>Whether pull-requests created by bots should be ignored</td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_ENABLED</td>
+      <td>true</td>
+      <td>Whether pull-request commenting should be enabled</td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_UPLOAD_TO_DTRACK_ENABLED</td>
+      <td>false</td>
+      <td>Whether the SBOM of pull-requests against the default branch (not of forks) is uploaded to Dependency-Track as another version of the project, named like the head branch. See <a href="../analysis/#branches">Branches</a></td>
+    </tr>
+    <tr>
+      <td>APP_BRANCHES_ANALYZE_PATTERN</td>
+      <td> </td>
+      <td>Regular expression of the names of the branches besides the default one, that are analyzed and uploaded to Dependency-Track on push as another version of the project, e.g. <code class="language-plaintext highlighter-rouge">release/.*\|develop</code>. See <a href="../analysis/#branches">Branches</a></td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_REQUEST_CHANGES_ENABLED</td>
+      <td>true</td>
+      <td>Whether pull-requests with vulnerabilities at or above <code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD</code> get a review requesting changes, dismissed once the vulnerabilities are gone. See <a href="../analysis/#requesting-changes">Requesting changes</a></td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_ANALYZER</td>
+      <td><code class="language-plaintext highlighter-rouge">depscan</code></td>
+      <td>Which analyzer and report creator to use in pull-request; Options: grype, depscan</td>
+    </tr>
+    <tr>
+      <td>APP_ARCHIVE_PROJECTS_ENABLED</td>
+      <td>true</td>
+      <td>Archive all Dependency-Track projects (in all versions) of a repository when the GitHub repository gets archived or deleted</td>
+    </tr>
+    <tr>
+      <td>APP_RENAME_PROJECTS_ENABLED</td>
+      <td>true</td>
+      <td>Rename all Dependency-Track projects (in all versions) of a repository when the GitHub repository gets renamed; projects which can’t be renamed are archived instead</td>
+    </tr>
+    <tr>
+      <td>APP_PUBLISH_REPO_METRICS</td>
+      <td>true</td>
+      <td>Publish metrics about the analyzed repositories like contained languages (acc. to GitHub API)</td>
+    </tr>
+    <tr>
+      <td>APP_PULL_REQUESTS_CDXGEN_FETCH_LICENSES</td>
+      <td>false</td>
+      <td>Whether license information should be included in pull-request created sboms</td>
+    </tr>
+    <tr>
+      <td>APP_ANALYSIS_CDXGEN_FETCH_LICENSES</td>
+      <td>true</td>
+      <td>Wheter license information should be included in default-branch analysis</td>
+    </tr>
+    <tr>
+      <td>GRYPE_CONFIG</td>
+      <td> </td>
+      <td>Path to a <a href="https://github.com/anchore/grype#configuration">grype configuration</a> file used in PR analysis</td>
+    </tr>
+    <tr>
+      <td>APP_USE_PENDING_COMMIT_STATUS</td>
+      <td>false</td>
+      <td>Wehther a PENDING commit status should be announced when analysing the default branch</td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_WRITE_ENABLED</td>
+      <td>true</td>
+      <td>Whether commit status in the repository should be updated (the app requires commit writes permission in this case)</td>
+    </tr>
+    <tr>
+      <td>APP_CHECK_RUN_WRITE_ENABLED</td>
+      <td>true</td>
+      <td>Whether pull-requests get a check run <em>Supply Chain Security Gate</em> instead of a commit status, with the same rules and threshold. If <code class="language-plaintext highlighter-rouge">false</code>, or GitHub denies the check run for lack of the permission <em>Checks: Read and write</em>, pull-requests get the commit status instead (see <code class="language-plaintext highlighter-rouge">APP_COMMIT_STATUS_WRITE_ENABLED</code>). Usable as a quality gate, see <a href="../analysis/#check-run">Check run</a></td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_VULNERABILITY_THRESHOLD</td>
+      <td>high</td>
+      <td>Lowest severity of vulnerabilities, as published by the analyzer (<code class="language-plaintext highlighter-rouge">APP_PULL_REQUESTS_ANALYZER</code>), which makes the status of a <strong>pull-request</strong> (check run, or commit status if check runs are switched off or not permitted) <code class="language-plaintext highlighter-rouge">failure</code>, stating the number of vulnerabilities per severity. Options: critical, high, medium, low, none. <code class="language-plaintext highlighter-rouge">none</code> writes no commit status and no check run for pull-requests and requests no changes. See <a href="../analysis/#commit-status">Commit status</a></td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_DTRACK_METRICS_ENABLED</td>
+      <td>true</td>
+      <td>Whether the Dependency-Track risk score and number of vulnerabilities per severity are added to the commit status of the <strong>default branch</strong> once Dependency-Track has them, which is asked for repeatedly after the analysis. Not persistent, a restart ends the attempts, see <a href="../analysis/#commit-status">Commit status</a></td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_DTRACK_METRICS_INITIAL_DELAY</td>
+      <td>5M</td>
+      <td>Time until Dependency-Track is asked for the metrics the first time after the analysis, doubled for every further attempt</td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_DTRACK_METRICS_MAX_DELAY</td>
+      <td>4H</td>
+      <td>Longest time between two attempts to ask Dependency-Track for the metrics</td>
+    </tr>
+    <tr>
+      <td>APP_COMMIT_STATUS_DTRACK_METRICS_MAX_AGE</td>
+      <td>24H</td>
+      <td>Time after the analysis, after which Dependency-Track isn’t asked for the metrics anymore</td>
+    </tr>
+    <tr>
+      <td>APP_ALWAYS_USE_VERSION_OR_COMMIT_HASH</td>
+      <td>false</td>
+      <td>Always populate the <code class="language-plaintext highlighter-rouge">version</code> field in Dependency Track with either a tag name or commit hash instead of the branch. :warning: very noisy!</td>
+    </tr>
+    <tr>
+      <td>CDXGEN_DEBUG</td>
+      <td>false</td>
+      <td>Set to <code class="language-plaintext highlighter-rouge">true</code> for debug output of cdxgen command (sets <code class="language-plaintext highlighter-rouge">CDXGEN_DEBUG_MODE=debug</code> for cdxgen; a <code class="language-plaintext highlighter-rouge">CDXGEN_DEBUG_MODE</code> in Technolinators own ENV is not handed down)</td>
+    </tr>
+    <tr>
+      <td>APP_REPO_BACKSTAGE_ANNOTATION_REGEX</td>
+      <td> </td>
+      <td>Set to a non-empty value to read a repos <a href="https://backstage.io/docs/features/software-catalog/descriptor-format/#annotations-optional"><code class="language-plaintext highlighter-rouge">catalog-info.yaml</code></a> and add matching annotations as labels to Dependency Track</td>
+    </tr>
+    <tr>
+      <td>APP_FAILURE_REPORTING_MODE</td>
+      <td>on</td>
+      <td>Reporting of failed analyses to the repositories, see <a href="../analysis/#failure-reporting">Analysis</a>. <code class="language-plaintext highlighter-rouge">on</code>: report, <code class="language-plaintext highlighter-rouge">dry-run</code>: only log what would be reported, <code class="language-plaintext highlighter-rouge">off</code>: nothing</td>
+    </tr>
+    <tr>
+      <td>APP_FAILURE_REPORTING_REPOS</td>
+      <td> </td>
+      <td>Comma separated list of repo names (<code class="language-plaintext highlighter-rouge">name</code> or <code class="language-plaintext highlighter-rouge">owner/name</code>) to report failures for; all if empty</td>
+    </tr>
+    <tr>
+      <td>APP_FAILURE_REPORTING_INCLUDE_LOG_ON_FORK_PRS</td>
+      <td>false</td>
+      <td>Include the tool log in the status comment of pull-requests from forks. Off by default, since the log is produced by running tools on untrusted code</td>
+    </tr>
+    <tr>
+      <td>APP_FAILURE_REPORTING_TIMEOUTS_BEFORE_REPORT</td>
+      <td>2</td>
+      <td>Number of consecutive timeouts of a branch before they are reported as a problem of the repository</td>
+    </tr>
+    <tr>
+      <td>APP_FAILURE_REPORTING_BOT_LOGIN</td>
+      <td> </td>
+      <td>Login of the GitHub App, used to find its own issues and comments. Defaults to the app slug plus <code class="language-plaintext highlighter-rouge">[bot]</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="observability">Observability</h2>
+
+<p>Technolinator’s process can best be followed using its log. Every push event received is noted, and the output of cdxgen is logged as well.
+In addition, Technolinator provides Prometheus metrics about push events and analysis results.</p>
+
+<p>There’s a Grafana dashboard available in <a href="https://github.com/MediaMarktSaturn/technolinator/tree/main/_dashboards">here</a>, that visualizes these metrics.</p>

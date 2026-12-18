@@ -1,0 +1,71 @@
+<h1 id="adopting-for-private-use">Adopting for private use</h1>
+
+<p>For using Technolinator inside your organization with private artifact repositories we recommend to create a derived container image containing needed configuration like Maven or Gradle setting files and ENV.</p>
+
+<p>This could look like in the following example:</p>
+
+<p><img src="https://img.shields.io/github/v/release/MediaMarktSaturn/technolinator?label=latest%20version&amp;sort=semver&amp;style=flat-square" alt="GitHub release (latest SemVer)" /></p>
+
+<div class="language-dockerfile highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">FROM</span><span class="s"> ghcr.io/mediamarktsaturn/technolinator:VERSION</span>
+<span class="c"># or FROM ghcr.io/mediamarktsaturn/technolinator:fat-VERSION for the full-blown image</span>
+
+<span class="c"># app runs as user 201 in group 101, files should be read-only to it</span>
+<span class="k">COPY</span><span class="s"> --chown=root:root --chmod=a-w assets/settings.xml ${MAVEN_HOME}/conf/settings.xml</span>
+<span class="c"># if you like to have a global config for grype. repository local `.grype.yaml` are respected as well, if not set via GRYPE_CONFIG env</span>
+<span class="k">COPY</span><span class="s"> --chown=root:root --chmod=a-w assets/grype.yml $APP_DIR/grype.yml</span>
+
+<span class="k">ENV</span><span class="s"> SENSITIVE_ENV_VARS="${SENSITIVE_ENV_VARS},ARTIFACTORY_USER,ARTIFACTORY_PASSWORD" \</span>
+    ALLOWED_ENV_SUBSTITUTIONS="ARTIFACTORY_USER,ARTIFACTORY_PASSWORD,ARTIFACTORY_URL" \
+    ARTIFACTORY_URL="https://cloud.artifactory.com/artifactory" \
+    DTRACK_URL="https://dependency-track.awesome.org" \
+    GRYPE_CONFIG="$APP_DIR/grype.yml"
+</code></pre></div></div>
+
+<h2 id="config-of-jdkversion">Config of jdk.version</h2>
+
+<p>Different JDK installations can be provided to Technolinator by its own env.
+Env vars of pattern <code class="language-plaintext highlighter-rouge">JAVA\d+_HOME</code> will be detected, and the <code class="language-plaintext highlighter-rouge">\d+</code> values can be used for <code class="language-plaintext highlighter-rouge">jdk.version</code>.</p>
+
+<h2 id="flutter-and-android-sdks">Flutter and Android SDKs</h2>
+
+<p>The base image includes Flutter 3.50.1 in <code class="language-plaintext highlighter-rouge">$SDK_DIR/flutter/3.50.1</code> and an Android SDK at <code class="language-plaintext highlighter-rouge">$ANDROID_HOME</code> (also <code class="language-plaintext highlighter-rouge">$ANDROID_SDK_ROOT</code>). The Android SDK includes platform 36, build-tools 36.0.0, and NDK 28.2.13676358. Repositories use them in their <code class="language-plaintext highlighter-rouge">prepare</code> script via the helper <code class="language-plaintext highlighter-rouge">technolinator-flutter</code>, which is on the <code class="language-plaintext highlighter-rouge">PATH</code> (<code class="language-plaintext highlighter-rouge">$APP_DIR/bin</code>); see <a href="../repository-config/#flutter-projects">repository configuration</a>.</p>
+
+<p>Operators can add other stable Flutter SDK versions as complete, pre-cached SDKs at <code class="language-plaintext highlighter-rouge">$SDK_DIR/flutter/&lt;version&gt;</code> in a derived image, and install Android SDK packages required by their projects. Templates must be owned by root and not writable by the application user, and the pub cache the Flutter tool was built with has to be readable and live inside of the SDK (see the <code class="language-plaintext highlighter-rouge">Dockerfile</code> for how that is checked): the tool refers to it by absolute paths and would try to rebuild itself, i.e. write to the SDK, if it couldn’t read it.</p>
+
+<p>Flutter updates its SDK on each invocation, so analyses don’t use the installed SDK directly. Each analysis gets an overlay in its scratch directory (below <code class="language-plaintext highlighter-rouge">java.io.tmpdir</code>): symbolic links to the installed SDK, apart from the few folders written to. That takes a few megabytes (the compiled Gradle plugin of Flutter) instead of several gigabytes. Where <code class="language-plaintext highlighter-rouge">/tmp</code> is memory backed, as in many Kubernetes setups, the scratch directories of concurrent analyses still count against the memory of the container, together with the checkouts. Mount a disk backed volume at the temp directory (or set <code class="language-plaintext highlighter-rouge">java.io.tmpdir</code>) for large setups. Android SDK packages not preinstalled in the read-only image must be added by an operator rather than downloaded into that SDK during analysis. SDK and public dependency downloads require network access, and the selected JDK must be compatible with the project’s Android Gradle plugin. Installation and use of the Android SDK are subject to its licenses.</p>
+
+<p><code class="language-plaintext highlighter-rouge">prepare</code> scripts of repositories are not sandboxed, see <a href="../roadmap/#sandboxing-of-prepare-scripts">Roadmap</a>.</p>
+
+<p>The Linux image prepares Flutter packages and Android builds; it does not provide Xcode or macOS/iOS build tooling. Dependencies that require those tools may not be resolvable in this environment.</p>
+
+<h2 id="config-of-env-vars-available-for-use-in-repo-specific-configuration">Config of env vars available for use in repo specific configuration</h2>
+
+<p>Any environment variable backed into the runtime can be referred to from the repository config.
+Please mind to add sensitive env names (like GitHub token or artifact repository secrets) to the <code class="language-plaintext highlighter-rouge">SENSITIVE_ENV_VARS</code> to not having them outputted via logging, see the <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/src/main/docker/Dockerfile">Dockerfile</a> for the defaults.</p>
+
+<h2 id="github-app-requirements">GitHub App requirements</h2>
+
+<p>Technolinator needs to read repository contents by notification onPull and onPullRequest.
+Therefor the following settings are required for the GitHub app installation:</p>
+
+<h3 id="permissions">Permissions</h3>
+
+<ul>
+  <li>Checks: Read and Write (check run of pull-requests, usable as a quality gate, see <a href="../analysis/#check-run">check run</a>; can be switched off by <code class="language-plaintext highlighter-rouge">APP_CHECK_RUN_WRITE_ENABLED=false</code>, then the permission isn’t needed; pull-requests get a commit status instead, which is also the case as long as the permission isn’t granted)</li>
+  <li>Commit statuses: Read and Write</li>
+  <li>Contents: Read only</li>
+  <li>Issues: Read and Write (status issue about failing analyses, see <a href="../analysis/#failure-reporting">failure reporting</a>)</li>
+  <li>Metadata: Read only</li>
+  <li>Pull requests: Read and Write</li>
+</ul>
+
+<h3 id="event-subscriptions">Event subscriptions</h3>
+
+<ul>
+  <li>Pull Request</li>
+  <li>Push</li>
+  <li>Repository</li>
+  <li>Release (adds released tags to the Dependency-Track project)</li>
+</ul>
+
+<p>For a step by step guide on registering and installing the app, see <a href="../getting-started/#2-register-the-github-app">Getting started</a>.</p>

@@ -1,0 +1,178 @@
+<h1 id="deployment-configuration">Deployment Configuration</h1>
+
+<p>The Technolinator app has a significant resource demand, as the native build systems of all supported languages and frameworks are used by cdxgen.
+So it builds up local repository caches demanding disc space and when running multiple analysis in parallel, CPU and memory are stressed as well.</p>
+
+<p>We’re running Technolinator on Kubernetes (alongside with Dependency-Track), therefore our generic application Helm Chart can be used.
+Please read an example deployment configuration using <a href="https://fluxcd.io">FluxCD</a>:</p>
+
+<p>For guidance on how to register and install the GitHub app, please follow the <a href="../getting-started/#2-register-the-github-app">getting started guide</a>, which builds upon the <a href="https://docs.quarkiverse.io/quarkus-github-app/dev/register-github-app.html">Quarkus GitHub App docs</a>.</p>
+
+<p>Btw: There’s also a nice Helm chart for hosting Dependency-Track on Kubernetes available <a href="https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/dependency-track">here</a>.</p>
+
+<p>If Kubernetes doesn’t fit your use case or you’d like something simpler, there’s also a sample <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/docker-compose.sample.yml">docker compose file</a> and an accompanying <a href="https://github.com/MediaMarktSaturn/technolinator/blob/main/docs/docker-compose/sample.env">sample.env</a> available.</p>
+
+<h2 id="helmrepository">HelmRepository</h2>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">source.toolkit.fluxcd.io/v1</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">HelmRepository</span>
+<span class="na">metadata</span><span class="pi">:</span>
+    <span class="na">name</span><span class="pi">:</span> <span class="s">chart-repo</span>
+    <span class="na">namespace</span><span class="pi">:</span> <span class="s">default</span>
+<span class="na">spec</span><span class="pi">:</span>
+    <span class="na">interval</span><span class="pi">:</span> <span class="s">120m</span>
+    <span class="na">url</span><span class="pi">:</span> <span class="s">https://helm-charts.mms.tech</span>
+</code></pre></div></div>
+
+<h2 id="helmrelease">HelmRelease</h2>
+
+<p>We’re providing a Helm chart for common application deployments <a href="https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/application">here</a>, that can easily be used to run Technolinator on Kubernetes:</p>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">helm.toolkit.fluxcd.io/v2</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">HelmRelease</span>
+<span class="na">metadata</span><span class="pi">:</span>
+  <span class="na">name</span><span class="pi">:</span> <span class="s">technolinator</span>
+  <span class="na">namespace</span><span class="pi">:</span> <span class="s">app</span>
+<span class="na">spec</span><span class="pi">:</span>
+  <span class="na">chart</span><span class="pi">:</span>
+    <span class="na">spec</span><span class="pi">:</span>
+      <span class="na">chart</span><span class="pi">:</span> <span class="s">application</span>
+      <span class="na">version</span><span class="pi">:</span> <span class="s2">"</span><span class="s">~1"</span>
+      <span class="na">sourceRef</span><span class="pi">:</span>
+        <span class="na">kind</span><span class="pi">:</span> <span class="s">HelmRepository</span>
+        <span class="na">name</span><span class="pi">:</span> <span class="s">chart-repo</span>
+        <span class="na">namespace</span><span class="pi">:</span> <span class="s">default</span>
+      <span class="na">interval</span><span class="pi">:</span> <span class="s">60m</span>
+  <span class="na">interval</span><span class="pi">:</span> <span class="s">10m</span>
+  <span class="na">values</span><span class="pi">:</span>
+    <span class="na">image</span><span class="pi">:</span>
+      <span class="na">repository</span><span class="pi">:</span> <span class="s">our.private/container/registry/technolinator</span>
+      <span class="na">tag</span><span class="pi">:</span> <span class="s">1.48.7</span> <span class="c1"># {"$imagepolicy": "app:technolinator:tag"}</span>
+      <span class="na">tagSemverRange</span><span class="pi">:</span> <span class="s2">"</span><span class="s">~1"</span>
+    <span class="na">secretEnvFrom</span><span class="pi">:</span>
+      <span class="pi">-</span> <span class="s">technolinator-config</span>
+    <span class="na">resources</span><span class="pi">:</span>
+      <span class="na">requests</span><span class="pi">:</span>
+        <span class="na">cpu</span><span class="pi">:</span> <span class="s2">"</span><span class="s">1"</span>
+        <span class="na">memory</span><span class="pi">:</span> <span class="s">6Gi</span>
+      <span class="na">limits</span><span class="pi">:</span>
+        <span class="na">cpu</span><span class="pi">:</span> <span class="s2">"</span><span class="s">4"</span>
+        <span class="na">memory</span><span class="pi">:</span> <span class="s">10Gi</span>
+    <span class="na">container</span><span class="pi">:</span>
+      <span class="na">port</span><span class="pi">:</span> <span class="m">8080</span>
+    <span class="na">livenessProbe</span><span class="pi">:</span>
+      <span class="na">path</span><span class="pi">:</span> <span class="s">/q/health/live</span>
+    <span class="na">readinessProbe</span><span class="pi">:</span>
+      <span class="na">path</span><span class="pi">:</span> <span class="s">/q/health/ready</span>
+    <span class="na">monitoring</span><span class="pi">:</span>
+      <span class="na">serviceMonitor</span><span class="pi">:</span> <span class="kc">true</span>
+      <span class="na">metricsPath</span><span class="pi">:</span> <span class="s">/q/metrics</span>
+    <span class="na">configEnvFrom</span><span class="pi">:</span> <span class="c1"># Optional</span>
+      <span class="pi">-</span> <span class="s">enabled-repos</span>
+    <span class="na">podSecurityContext</span><span class="pi">:</span>
+      <span class="na">runAsUser</span><span class="pi">:</span> <span class="m">201</span>
+      <span class="na">runAsGroup</span><span class="pi">:</span> <span class="m">101</span>
+      <span class="na">fsGroup</span><span class="pi">:</span> <span class="m">101</span>
+      <span class="na">fsGroupChangePolicy</span><span class="pi">:</span> <span class="s">Always</span>
+    <span class="na">volumeMounts</span><span class="pi">:</span> <span class="c1"># Optional, without PVC it's transient cached on the pods file system</span>
+      <span class="pi">-</span> <span class="na">name</span><span class="pi">:</span> <span class="s">data</span>
+        <span class="na">pvcName</span><span class="pi">:</span> <span class="s">technolinator-data</span>
+        <span class="na">mountPath</span><span class="pi">:</span> <span class="s">/data</span>
+    <span class="na">configuration</span><span class="pi">:</span> <span class="c1"># Optional to override defaults</span>
+      <span class="na">APP_ANALYSIS_TIMEOUT</span><span class="pi">:</span> <span class="s">60M</span>
+      <span class="na">APP_PROCESS_LOGLEVEL</span><span class="pi">:</span> <span class="s">DEBUG</span>
+</code></pre></div></div>
+
+<h2 id="configmap">ConfigMap</h2>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">v1</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">ConfigMap</span>
+<span class="na">metadata</span><span class="pi">:</span>
+  <span class="na">name</span><span class="pi">:</span> <span class="s">enabled-repos</span>
+  <span class="na">namespace</span><span class="pi">:</span> <span class="s">app</span>
+<span class="na">data</span><span class="pi">:</span>
+  <span class="na">APP_ENABLED_REPOS</span><span class="pi">:</span> <span class="pi">&gt;-</span>
+    <span class="s">here-you-can-list,</span>
+    <span class="s">all-repositories,</span>
+    <span class="s">you-like-to-include,</span>
+    <span class="s">in-the-analysis,</span>
+    <span class="s">or-just-leave-empty,</span>
+    <span class="s">for-analyzing-everything,</span>
+    <span class="s">thats-configured-for-GH-events,</span>
+</code></pre></div></div>
+<h2 id="secret">Secret</h2>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">v1</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">Secret</span>
+<span class="na">metadata</span><span class="pi">:</span>
+    <span class="na">name</span><span class="pi">:</span> <span class="s">technolinator-config</span>
+    <span class="na">namespace</span><span class="pi">:</span> <span class="s">app</span>
+<span class="na">data</span><span class="pi">:</span>
+    <span class="na">QUARKUS_GITHUB_APP_APP_ID</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:lQ8fW6+qmQU=,iv:c9eh+Cc6t0CGe7tmNevC4fyyFVRVjAVA==,type:str]</span>
+    <span class="na">DTRACK_APIKEY</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:rHQKbtUbhNvBxIf3IhSJ6yLGjYT/COT00=,tag:V/rl8TJIDqHt3OXlmmXVbA==,type:str]</span>
+    <span class="na">ARTIFACTORY_PASSWORD</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:X3Ii3/8QIuARWvtNotSdtTBw9wJFqZAzc30Zoo7I/cVA3zpl0uYhfBscQ6itVZBclrjj5NGcRLIefg==,iv:Mskc6EimFceNVese24dapP57OUwdfa8p+S8uo2fylos=,tag:sm+TvQWp/SVQHojRHErSuQ==,type:str]</span>
+    <span class="na">ARTIFACTORY_USER</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:lBKLUCIC4D8D//occ8YPA7UX7D8RchSw32fkGQOsF09DR84YDdwoTw==,iv:bfBpIvs5fM/toadN/pLkUEg82FYKYizQJ09Rw5/l7c=,tag:E42aOyCujl/tNPyT6wF+DA==,type:str]</span>
+    <span class="na">GITHUB_TOKEN</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:0wfQRRrvjkNFYyuhi0wupSzuywJMcECF9uR7xDcanMdHm22qPhQqBKoW2NwzI=vwbopm/oxA==,type:str]</span>
+    <span class="na">QUARKUS_GITHUB_APP_PRIVATE_KEY</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data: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,iv:hGHVTqqq41gbzmrVdV8uVtvA8aj8Y0OgOcB3i9S62lc=,tag:MGMytt6jE/EGYlYxRlxqLQ==,type:str]</span>
+    <span class="na">QUARKUS_GITHUB_APP_WEBHOOK_SECRET</span><span class="pi">:</span> <span class="s">ENC[AES256_GCM,data:znmefpuxLiJvqRp4I0pAV+D5E9kRJGDT7kr+tYPW/zJmTMvU1dtDxQ=,iv:sY7PesATxG1UCNkj0r4yH+TTY=,tag:kjaw1UnCVZ1WNccumUQ==,type:str]</span>
+<span class="na">sops</span><span class="pi">:</span>
+  <span class="s">...</span>
+</code></pre></div></div>
+
+<h2 id="pvc">PVC</h2>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">v1</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">PersistentVolumeClaim</span>
+<span class="na">metadata</span><span class="pi">:</span>
+  <span class="na">name</span><span class="pi">:</span> <span class="s">technolinator-data</span>
+  <span class="na">namespace</span><span class="pi">:</span> <span class="s">app</span>
+<span class="na">spec</span><span class="pi">:</span>
+  <span class="na">accessModes</span><span class="pi">:</span>
+    <span class="pi">-</span> <span class="s">ReadWriteOnce</span> <span class="c1"># Only possible, when all app instances run on the same node, this example uses a single replica.</span>
+  <span class="na">storageClassName</span><span class="pi">:</span> <span class="s">regional-storage</span>
+  <span class="na">resources</span><span class="pi">:</span>
+    <span class="na">requests</span><span class="pi">:</span>
+      <span class="na">storage</span><span class="pi">:</span> <span class="s">50Gi</span>
+</code></pre></div></div>
+
+<h2 id="ingress">Ingress</h2>
+
+<div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nn">---</span>
+<span class="na">apiVersion</span><span class="pi">:</span> <span class="s">networking.k8s.io/v1</span>
+<span class="na">kind</span><span class="pi">:</span> <span class="s">Ingress</span>
+<span class="na">metadata</span><span class="pi">:</span>
+  <span class="na">name</span><span class="pi">:</span> <span class="s">technolinator</span>
+  <span class="na">namespace</span><span class="pi">:</span> <span class="s">app</span>
+  <span class="na">annotations</span><span class="pi">:</span>
+    <span class="na">nginx.ingress.kubernetes.io/proxy-body-size</span><span class="pi">:</span> <span class="s2">"</span><span class="s">5m"</span> <span class="c1"># GitHub push payloads become that big.</span>
+    <span class="c1"># access is secured by the GitHub app library, but Quarkus info endpoint would be accessible.</span>
+    <span class="c1"># /analyze and /housekeeping are not protected at all, so they must not be reachable from the outside either</span>
+    <span class="na">nginx.ingress.kubernetes.io/server-snippet</span><span class="pi">:</span> <span class="pi">|-</span>
+      <span class="s">location /q {</span>
+        <span class="s">deny all;</span>
+      <span class="s">}</span>
+      <span class="s">location /analyze {</span>
+        <span class="s">deny all;</span>
+      <span class="s">}</span>
+      <span class="s">location /housekeeping {</span>
+        <span class="s">deny all;</span>
+      <span class="s">}</span>
+<span class="na">spec</span><span class="pi">:</span>
+  <span class="na">ingressClassName</span><span class="pi">:</span> <span class="s">nginx</span>
+  <span class="na">rules</span><span class="pi">:</span>
+    <span class="pi">-</span> <span class="na">host</span><span class="pi">:</span> <span class="s">github-events.technolinator.awesome.domain</span>
+      <span class="na">http</span><span class="pi">:</span>
+        <span class="na">paths</span><span class="pi">:</span>
+          <span class="pi">-</span> <span class="na">path</span><span class="pi">:</span> <span class="s2">"</span><span class="s">/"</span>
+            <span class="na">pathType</span><span class="pi">:</span> <span class="s">Prefix</span>
+            <span class="na">backend</span><span class="pi">:</span>
+              <span class="na">service</span><span class="pi">:</span>
+                <span class="na">name</span><span class="pi">:</span> <span class="s">technolinator</span>
+                <span class="na">port</span><span class="pi">:</span>
+                  <span class="na">number</span><span class="pi">:</span> <span class="m">80</span>
+</code></pre></div></div>

@@ -1,0 +1,96 @@
+<h1 id="inside-technolinator">Inside Technolinator</h1>
+
+<p><em>to be updated</em></p>
+
+<h2 id="process-overview">Process overview</h2>
+
+<pre><code class="language-mermaid">sequenceDiagram
+
+    GitHub --&gt;&gt; OnPushDispatcher: Send push event
+    OnPushDispatcher -&gt;&gt; OnPushDispatcher: Check relevance
+
+    opt Push on default branch
+
+        OnPushDispatcher --&gt;&gt; GitHub: Commit status 'Pending'
+        OnPushDispatcher -&gt;&gt;+ PushHandler: Start process
+
+        PushHandler -&gt;&gt;+ RepositoryService: Fetch push-ref content
+        RepositoryService --&gt;&gt;- PushHandler: LocalRepository
+
+        PushHandler -&gt;&gt;+ CdxgenClient: Create SBOM using cdxgen
+        CdxgenClient --&gt;&gt;- PushHandler: SBOMGenerationResult
+
+        PushHandler -&gt;&gt;+ DependencyTrackClient: Upload SBOM
+        DependencyTrackClient --&gt;&gt;- PushHandler: Project
+
+        DependencyTrackClient --&gt;&gt; Dependency-Track: Upsert SBOM
+        DependencyTrackClient --&gt;&gt; Dependency-Track: Patch Project
+
+        PushHandler --&gt;&gt;- OnPushDispatcher: Project
+
+        alt Process succeeded
+            OnPushDispatcher --&gt;&gt; GitHub: Commit status 'OK'
+            OnPushDispatcher --&gt;&gt; CommitStatusMetricsUpdater: Track commit status
+        else Process failed
+            OnPushDispatcher --&gt;&gt; GitHub: Commit status 'Error', linking to the status issue
+        end
+
+    end
+
+    loop Backoff of 5 minutes, doubled up to 4 hours, until current
+        CommitStatusMetricsUpdater -&gt;&gt; Dependency-Track: Fetch metrics of the projects
+    end
+    CommitStatusMetricsUpdater --&gt;&gt; GitHub: Commit status 'OK' with risk score and vulnerabilities
+</code></pre>
+
+<p>The commit status of <strong>pull-requests</strong> tells about the vulnerabilities the analysis found, see <a href="../analysis/#commit-status">Commit status</a>: <code class="language-plaintext highlighter-rouge">OnPullRequestDispatcher</code> writes <code class="language-plaintext highlighter-rouge">pending</code> before the analysis, and <code class="language-plaintext highlighter-rouge">success</code> or <code class="language-plaintext highlighter-rouge">failure</code> after it, from the <code class="language-plaintext highlighter-rouge">AnalysisOutcome</code> of the analysis handler, which sums up the numbers per severity stated by the vulnerability reports of the SBOMs.</p>
+
+<h2 id="manual-analysis">Manual analysis</h2>
+
+<p>Besides push events, an analysis can be started on demand with <code class="language-plaintext highlighter-rouge">POST /analyze?repository=owner/repo</code>, see <a href="../analysis/#manual-analysis">Analysis</a>. <code class="language-plaintext highlighter-rouge">AnalysisEndpoint</code> hands the request to <code class="language-plaintext highlighter-rouge">AnalysisTrigger</code>, which looks up the repository with the installation of the GitHub app, reads its <code class="language-plaintext highlighter-rouge">technolinator.yml</code> and the head of the default branch, and then runs the very same steps as for a push event by calling <code class="language-plaintext highlighter-rouge">OnPushDispatcher</code> (<code class="language-plaintext highlighter-rouge">eligibility()</code> and <code class="language-plaintext highlighter-rouge">analyze()</code>), so everything from <code class="language-plaintext highlighter-rouge">PushHandler</code> on is shared.</p>
+
+<pre><code class="language-mermaid">sequenceDiagram
+
+    User -&gt;&gt;+ AnalysisEndpoint: POST /analyze?repository=owner/repo
+    AnalysisEndpoint -&gt;&gt;+ AnalysisTrigger: Trigger analysis
+
+    AnalysisTrigger -&gt;&gt; GitHub: Find installation, fetch repository, default branch head and technolinator.yml
+    AnalysisTrigger -&gt;&gt; OnPushDispatcher: Check relevance
+
+    alt Repository not found, disabled, archived or analysis in progress
+        AnalysisTrigger --&gt;&gt; AnalysisEndpoint: Rejected
+        AnalysisEndpoint --&gt;&gt; User: 404, 409, 422 or 502
+    else Eligible
+        AnalysisTrigger --&gt;&gt; OnPushDispatcher: Analyze in background
+        AnalysisTrigger --&gt;&gt;- AnalysisEndpoint: Started
+        AnalysisEndpoint --&gt;&gt;- User: 202 Accepted
+
+        OnPushDispatcher --&gt;&gt; GitHub: Commit status 'Pending'
+        OnPushDispatcher -&gt;&gt; PushHandler: Start process as for a push event
+        OnPushDispatcher --&gt;&gt; GitHub: Commit status 'OK' or 'Error'
+    end
+</code></pre>
+
+<h2 id="archiving">Archiving</h2>
+
+<p>When a repository gets archived or deleted on GitHub, all of its Dependency-Track projects are archived (deactivated) as well.
+A deleted repository can’t be asked for its <code class="language-plaintext highlighter-rouge">technolinator.yml</code> anymore, so <code class="language-plaintext highlighter-rouge">enable: false</code> is not honoured in that case; <code class="language-plaintext highlighter-rouge">APP_ENABLED_REPOS</code> still applies.
+Projects are matched by name and by the repositories VCS or website URL; children of multi-module projects are archived before their parents.
+Projects lacking external references (e.g. not created by Technolinator) are matched by their exact name, and their multi-module children via the parent relation. Projects referencing a different repository are never archived.
+The <code class="language-plaintext highlighter-rouge">repository</code> event requires the GitHub App to be subscribed to the <em>Repository</em> event.</p>
+
+<pre><code class="language-mermaid">sequenceDiagram
+
+    GitHub --&gt;&gt; OnRepositoryDispatcher: Send repository event
+    OnRepositoryDispatcher -&gt;&gt; OnRepositoryDispatcher: Check action archived or deleted and relevance
+
+    OnRepositoryDispatcher -&gt;&gt;+ AnalysisProcessHandler: Archive projects
+    AnalysisProcessHandler -&gt;&gt;+ DependencyTrackClient: Archive projects of repository
+
+    DependencyTrackClient -&gt;&gt; Dependency-Track: List projects by name (paged)
+    DependencyTrackClient -&gt;&gt; Dependency-Track: Patch child projects inactive
+    DependencyTrackClient -&gt;&gt; Dependency-Track: Patch parent projects inactive
+
+    DependencyTrackClient --&gt;&gt;- AnalysisProcessHandler: Number of archived projects
+    AnalysisProcessHandler --&gt;&gt;- OnRepositoryDispatcher: Number of archived projects
+</code></pre>
