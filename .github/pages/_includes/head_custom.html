@@ -1,0 +1,18 @@
+<script>
+  // Pick the color scheme before the first paint: stored choice first, then the OS preference
+  (function () {
+    var theme = null;
+    try { theme = localStorage.getItem('technolinator-theme'); } catch (e) {}
+    if (!theme) {
+      theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
+    }
+    window.technolinatorTheme = theme;
+    if (theme !== 'default') {
+      var link = document.querySelector('link[rel="stylesheet"][href*="just-the-docs-"]');
+      if (link) {
+        link.href = link.href.replace(/just-the-docs-[a-z]+\.css/, 'just-the-docs-' + theme + '.css');
+      }
+    }
+  })();
+</script>
+<script async defer src="https://buttons.github.io/buttons.js"></script>

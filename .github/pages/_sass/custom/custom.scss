@@ -1,0 +1,34 @@
+.technolinator-header-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 1rem;
+}
+
+.technolinator-theme-toggle {
+  cursor: pointer;
+  border: 1px solid $grey-lt-100;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.3rem 0.5rem;
+}
+
+.technolinator-theme-toggle:hover {
+  border-color: $link-color;
+  color: $link-color;
+}
+
+// the configuration tables are wide, so keep them compact
+.main-content table {
+  font-size: 0.8rem;
+}
+
+@media (max-width: 49.5rem) {
+  .technolinator-header-tools .github-button {
+    display: none;
+  }
+}

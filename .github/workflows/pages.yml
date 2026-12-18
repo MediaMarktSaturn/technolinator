@@ -1,0 +1,68 @@
+name: Documentation site
+# Builds README.md and docs/ into a Jekyll site (Just the Docs theme) and publishes it to the gh-pages branch,
+# which GitHub Pages serves at https://mediamarktsaturn.github.io/technolinator/
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - '.github/pages/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: documentation-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+          working-directory: .github/pages
+
+      - name: Assemble site source
+        run: python3 .github/pages/build-site.py .github/pages/_stage
+
+      - name: Build site
+        working-directory: .github/pages
+        env:
+          JEKYLL_ENV: production
+        run: bundle exec jekyll build --source _stage --destination _site
+
+      - name: Publish to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          git clone --branch gh-pages --single-branch --depth 1 \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPOSITORY}.git" gh-pages
+          # replace the complete content of the branch with the freshly built site
+          rsync -a --delete --exclude '.git' .github/pages/_site/ gh-pages/
+          touch gh-pages/.nojekyll
+          cd gh-pages
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Site is already up to date"
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "docs: publish site of ${COMMIT_SHA}"
+            git push origin gh-pages
+          fi

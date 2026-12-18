@@ -1,0 +1,53 @@
+# Jekyll configuration of the Technolinator documentation site.
+# The site is assembled from README.md and docs/ by build-site.py, see .github/workflows/pages.yml
+
+title: Technolinator
+description: >-
+  The GitHub app for pull-request vulnerability analysis as well as SBOM creation
+  and upload to Dependency-Track.
+url: https://mediamarktsaturn.github.io
+baseurl: /technolinator
+
+repo: https://github.com/MediaMarktSaturn/technolinator
+repo_branch: main
+
+theme: just-the-docs
+search_enabled: true
+search:
+  heading_level: 2
+  previews: 3
+heading_anchors: true
+enable_copy_code_button: true
+back_to_top: true
+back_to_top_text: "Back to top"
+
+# Mermaid diagrams, see _includes/mermaid_config.js
+mermaid:
+  version: "11.17.2"
+
+# Top right links
+aux_links:
+  "GitHub":
+    - "https://github.com/MediaMarktSaturn/technolinator"
+  "Releases":
+    - "https://github.com/MediaMarktSaturn/technolinator/releases"
+  "Container image":
+    - "https://github.com/MediaMarktSaturn/technolinator/pkgs/container/technolinator"
+aux_links_new_tab: true
+
+# The "edit this page" link is rendered by _includes/footer_custom.html,
+# as the pages are generated and the theme couldn't figure out the right source file.
+footer_content: >-
+  Published under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>.
+  Get to know us at <a href="https://mms.tech">mms.tech</a>.
+
+callouts_level: quiet
+
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+
+# Everything else in the staging directory is content, so keep the build tooling out of the result
+exclude:
+  - Gemfile
+  - Gemfile.lock
