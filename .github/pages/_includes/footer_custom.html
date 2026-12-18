@@ -3,12 +3,33 @@
   <a href="{{ site.repo }}/edit/{{ site.repo_branch }}/{{ page.edit_path }}">Edit this page on GitHub</a>
 </p>
 {% endif %}
+{% comment %}
+  The mermaid diagrams are themed at render time, so a reload is the simplest way to switch them as well.
+  No // comments in the script, see head_custom.html.
+{% endcomment %}
 <script>
   document.getElementById('theme-toggle').addEventListener('click', function () {
     var next = window.technolinatorTheme === 'dark' ? 'default' : 'dark';
     window.technolinatorTheme = next;
     try { localStorage.setItem('technolinator-theme', next); } catch (e) {}
-    // The mermaid diagrams are themed at render time, so a reload is the simplest way to switch them as well
     window.location.reload();
   });
+</script>
+{% comment %} Shows the tag and date of the latest release on the landing page, the link works without it, too {% endcomment %}
+<script>
+  (function () {
+    var link = document.getElementById('latest-release');
+    if (!link) { return; }
+    fetch('{{ site.repo | replace: "https://github.com/", "https://api.github.com/repos/" }}/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' } })
+      .then(function (response) { if (!response.ok) { throw new Error(response.status); } return response.json(); })
+      .then(function (release) {
+        link.textContent = 'Latest release: ' + release.tag_name;
+        link.href = release.html_url;
+        var date = document.getElementById('latest-release-date');
+        if (date && release.published_at) {
+          date.textContent = 'published on ' + new Date(release.published_at).toLocaleDateString();
+        }
+      })
+      .catch(function () {});
+  })();
 </script>

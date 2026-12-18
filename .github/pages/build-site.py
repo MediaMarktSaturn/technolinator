@@ -71,6 +71,14 @@ GROUPS = [
     },
 ]
 
+# Shown below the headline of the landing page, the tag and date are filled in by footer_custom.html
+LATEST_RELEASE = f"""<div class="technolinator-latest-release">
+  <a id="latest-release" class="btn btn-green" href="{GITHUB}/releases/latest">Latest release</a>
+  <span id="latest-release-date" class="text-grey-dk-000 fs-2"></span>
+</div>
+
+"""
+
 LINK_RE = re.compile(r'(\]\()([^)\s]+)((?:\s+"[^"]*")?\))')
 INLINE_CODE_RE = re.compile(r'(`[^`]*`)')
 FENCE_RE = re.compile(r'^\s*(```|~~~)')
@@ -148,6 +156,11 @@ class Rewriter:
 
 def write_page(stage: Path, rewriter: Rewriter, md_file: str, meta: dict) -> None:
     body = rewriter.rewrite((REPO_ROOT / md_file).read_text(encoding="utf-8"), md_file)
+    if md_file == HOME["file"]:
+        headline, separator, rest = body.partition("\n")
+        if not headline.startswith("# "):
+            raise SystemExit(f"{md_file} is expected to start with a headline")
+        body = headline + separator + "\n" + LATEST_RELEASE + rest.lstrip("\n")
     target = stage / md_file
     target.parent.mkdir(parents=True, exist_ok=True)
     meta = {

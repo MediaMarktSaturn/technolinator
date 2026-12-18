@@ -67,6 +67,7 @@ jobs:
             grep -q 'id="site-nav"' "${page}" || { echo "::error::${page} is not rendered with the theme layout"; exit 1; }
           done
           grep -q 'github-button' index.html || { echo '::error::GitHub buttons missing in index.html'; exit 1; }
+          grep -q 'id="latest-release"' index.html || { echo '::error::Latest release link missing in index.html'; exit 1; }
 
       - name: Publish to gh-pages
         # only main is published, pull requests and manual runs of other branches just build the site

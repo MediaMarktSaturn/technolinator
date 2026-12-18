@@ -2,13 +2,48 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 0.5rem;
+  gap: 1rem;
+  margin-left: auto;
   padding: 0 1rem;
+}
+
+.technolinator-header-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.technolinator-header-links {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.technolinator-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  color: $body-heading-color;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+
+  svg {
+    fill: currentColor;
+    flex: none;
+  }
+
+  &:hover {
+    color: $link-color;
+    background-color: rgba(128, 128, 128, 0.15);
+  }
 }
 
 .technolinator-theme-toggle {
   cursor: pointer;
-  border: 1px solid $grey-lt-100;
+  border: 1px solid $border-color;
   border-radius: 6px;
   background: transparent;
   color: inherit;
@@ -22,13 +57,28 @@
   color: $link-color;
 }
 
-// the configuration tables are wide, so keep them compact
-.main-content table {
-  font-size: 0.8rem;
+// The content area is wide for the configuration tables, but text keeps a readable line length
+.main-content > main > *:not(.table-wrapper) {
+  max-width: 60rem;
 }
 
-@media (max-width: 49.5rem) {
-  .technolinator-header-tools .github-button {
+// Release button on the landing page
+.technolinator-latest-release {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+// Make room in the header: first the labels go, then the GitHub buttons
+@media (max-width: 80rem) {
+  .technolinator-link .label {
+    display: none;
+  }
+}
+
+@media (max-width: 62rem) {
+  .technolinator-header-buttons {
     display: none;
   }
 }

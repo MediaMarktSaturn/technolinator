@@ -1,5 +1,21 @@
 <div class="technolinator-header-tools">
-  <a class="github-button" href="{{ site.repo }}" data-icon="octicon-star" data-show-count="true" data-color-scheme="no-preference: light; light: light; dark: dark;" aria-label="Star MediaMarktSaturn/technolinator on GitHub">Star</a>
-  <a class="github-button" href="{{ site.repo }}/fork" data-icon="octicon-repo-forked" data-show-count="true" data-color-scheme="no-preference: light; light: light; dark: dark;" aria-label="Fork MediaMarktSaturn/technolinator on GitHub">Fork</a>
+  <div class="technolinator-header-buttons">
+    <a class="github-button" href="{{ site.repo }}" data-icon="octicon-star" data-show-count="true" data-color-scheme="no-preference: light; light: light; dark: dark;" aria-label="Star MediaMarktSaturn/technolinator on GitHub">Star</a>
+    <a class="github-button" href="{{ site.repo }}/fork" data-icon="octicon-repo-forked" data-show-count="true" data-color-scheme="no-preference: light; light: light; dark: dark;" aria-label="Fork MediaMarktSaturn/technolinator on GitHub">Fork</a>
+  </div>
+  <nav class="technolinator-header-links" aria-label="Project links">
+    <a class="technolinator-link" href="{{ site.repo }}" target="_blank" rel="noopener noreferrer" title="GitHub repository">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>
+      <span class="label">GitHub</span>
+    </a>
+    <a class="technolinator-link" href="{{ site.repo }}/releases" target="_blank" rel="noopener noreferrer" title="Releases">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"></path></svg>
+      <span class="label">Releases</span>
+    </a>
+    <a class="technolinator-link" href="{{ site.repo_registry }}" target="_blank" rel="noopener noreferrer" title="Container image on ghcr.io">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m8.878.392 5.25 3.045c.54.314.872.89.872 1.514v6.098a1.75 1.75 0 0 1-.872 1.514l-5.25 3.045a1.75 1.75 0 0 1-1.756 0l-5.25-3.045A1.75 1.75 0 0 1 1 11.049V4.951c0-.624.332-1.201.872-1.514L7.122.392a1.75 1.75 0 0 1 1.756 0ZM7.875 1.69l-4.63 2.685L8 7.133l4.755-2.758-4.63-2.685a.248.248 0 0 0-.25 0ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432Z"></path></svg>
+      <span class="label">Container image</span>
+    </a>
+  </nav>
   <button type="button" id="theme-toggle" class="technolinator-theme-toggle" title="Toggle light/dark mode" aria-label="Toggle light/dark mode">&#9680;</button>
 </div>

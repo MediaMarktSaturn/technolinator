@@ -53,12 +53,14 @@ jobs:
         with:
           files_ignore: |
             **/*.md
-            docs/
+            docs/**
             _dashboards/
             .github/CODEOWNERS
             .github/ISSUE_TEMPLATE
             .github/renovate.json
             .github/technolinator.yml
+            .github/pages/**
+            .github/workflows/pages.yml
             .github/workflows/close_dependabot_pr.yaml
             .github/workflows/assign_issue.yml
 

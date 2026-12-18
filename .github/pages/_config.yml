@@ -25,15 +25,8 @@ back_to_top_text: "Back to top"
 mermaid:
   version: "11.17.2"
 
-# Top right links
-aux_links:
-  "GitHub":
-    - "https://github.com/MediaMarktSaturn/technolinator"
-  "Releases":
-    - "https://github.com/MediaMarktSaturn/technolinator/releases"
-  "Container image":
-    - "https://github.com/MediaMarktSaturn/technolinator/pkgs/container/technolinator"
-aux_links_new_tab: true
+# The links in the top right corner (with icons) are rendered by _includes/header_custom.html
+repo_registry: https://github.com/MediaMarktSaturn/technolinator/pkgs/container/technolinator
 
 # The "edit this page" link is rendered by _includes/footer_custom.html,
 # as the pages are generated and the theme couldn't figure out the right source file.

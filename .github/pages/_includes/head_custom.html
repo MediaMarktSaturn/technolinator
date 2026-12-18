@@ -1,5 +1,9 @@
+{% comment %}
+  Don't use // comments in the inline scripts: the theme compresses the page into a single line,
+  so a // comment would swallow the rest of the script.
+  Picks the color scheme before the first paint: stored choice first, then the OS preference.
+{% endcomment %}
 <script>
-  // Pick the color scheme before the first paint: stored choice first, then the OS preference
   (function () {
     var theme = null;
     try { theme = localStorage.getItem('technolinator-theme'); } catch (e) {}
