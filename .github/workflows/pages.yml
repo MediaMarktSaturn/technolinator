@@ -1,10 +1,23 @@
 name: Documentation site
 # Builds README.md and docs/ into a Jekyll site (Just the Docs theme) and publishes it to the gh-pages branch,
 # which GitHub Pages serves at https://mediamarktsaturn.github.io/technolinator/
+# Pull requests touching the documentation only build the site, to verify it still can be assembled.
 on:
   push:
     branches:
       - 'main'
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - '.github/pages/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    branches:
+      - 'main'
+    types:
+      - opened
+      - reopened
+      - synchronize
     paths:
       - 'README.md'
       - 'docs/**'
@@ -15,8 +28,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: documentation-site
-  cancel-in-progress: false
+  group: documentation-site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   publish:
@@ -33,7 +46,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          ruby-version: '3.3'
+          ruby-version: '4.0'
           bundler-cache: true
           working-directory: .github/pages
 
@@ -47,6 +60,8 @@ jobs:
         run: bundle exec jekyll build --source _stage --destination _site
 
       - name: Publish to gh-pages
+        # only main is published, pull requests and manual runs of other branches just build the site
+        if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
