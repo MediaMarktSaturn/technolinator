@@ -414,7 +414,7 @@
   },"59": {
     "doc": "Home",
     "title": "Technolinator",
-    "content": "The GitHub app for pull-request vulnerability analysis as well as SBOM creation and upload to Dependency-Track. 🚢 - VERSION without the leading v, and there’s a fat-VERSION tagged image containing even more SDKs (like Swift) . It wraps around . | which covers many programming languages and build systems for SBOM creation | for rating the quality of a sbom | for creation of vulnerability reports in pull-requests | or optional as alternative to depscan | . It’s built using with GitHub integration handled by . ",
+    "content": "Latest release The GitHub app for pull-request vulnerability analysis as well as SBOM creation and upload to Dependency-Track. 🚢 - VERSION without the leading v, and there’s a fat-VERSION tagged image containing even more SDKs (like Swift) . It wraps around . | which covers many programming languages and build systems for SBOM creation | for rating the quality of a sbom | for creation of vulnerability reports in pull-requests | or optional as alternative to depscan | . It’s built using with GitHub integration handled by . ",
     "url": "/technolinator/#technolinator",
     
     "relUrl": "/#technolinator"
