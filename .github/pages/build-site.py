@@ -151,6 +151,7 @@ def write_page(stage: Path, rewriter: Rewriter, md_file: str, meta: dict) -> Non
     target = stage / md_file
     target.parent.mkdir(parents=True, exist_ok=True)
     meta = {
+        "layout": "default",
         **meta,
         "permalink": "/" if md_file == HOME["file"] else f"/docs/{slug_of(md_file)}/",
         "edit_path": md_file,
@@ -166,6 +167,7 @@ def write_group_page(stage: Path, group: dict) -> None:
         lines.append(f"* [{title}](../docs/{slug_of(md_file)}/): {description}")
     meta = {
         "title": group["title"],
+        "layout": "default",
         "nav_order": group["order"],
         "has_children": True,
         "has_toc": False,

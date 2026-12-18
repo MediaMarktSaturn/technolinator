@@ -2,7 +2,7 @@
 
 **The GitHub app for pull-request vulnerability analysis as well as SBOM creation and upload to Dependency-Track.**
 
-![dependencies](https://dtrack.mmst.eu/api/v1/badge/vulns/project/technolinator/main) ![policies](https://dtrack.mmst.eu/api/v1/badge/violations/project/technolinator/main)
+![dependencies](https://dtrack.mmst.eu/api/v1/badge/vulns/project/technolinator/main)
 
 🚢 ![GitHub Release](https://img.shields.io/github/v/release/MediaMarktSaturn/technolinator?sort=semver&style=flat-square&label=ghcr.io%2Fmediamarktsaturn%2Ftechnolinator%3AVERSION) - `VERSION` without the leading `v`, and there's a `fat-VERSION` tagged image containing even more SDKs (like Swift)
 

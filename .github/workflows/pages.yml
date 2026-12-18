@@ -59,6 +59,15 @@ jobs:
           JEKYLL_ENV: production
         run: bundle exec jekyll build --source _stage --destination _site
 
+      - name: Verify site
+        working-directory: .github/pages/_site
+        run: |
+          # without the theme layout, Jekyll silently emits bare HTML fragments
+          for page in index.html docs/getting-started/index.html operating/index.html; do
+            grep -q 'id="site-nav"' "${page}" || { echo "::error::${page} is not rendered with the theme layout"; exit 1; }
+          done
+          grep -q 'github-button' index.html || { echo '::error::GitHub buttons missing in index.html'; exit 1; }
+
       - name: Publish to gh-pages
         # only main is published, pull requests and manual runs of other branches just build the site
         if: github.ref == 'refs/heads/main'
