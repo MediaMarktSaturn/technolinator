@@ -34,11 +34,29 @@ footer_content: >-
   Published under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>.
   Get to know us at <a href="https://mms.tech">mms.tech</a>.
 
+# GitHub alerts (> [!NOTE]) of the documents are turned into these callouts by build-site.py
 callouts_level: quiet
+callouts:
+  note:
+    title: Note
+    color: blue
+  tip:
+    title: Tip
+    color: green
+  important:
+    title: Important
+    color: purple
+  warning:
+    title: Warning
+    color: yellow
+  caution:
+    title: Caution
+    color: red
 
 kramdown:
   input: GFM
   syntax_highlighter: rouge
+  toc_levels: 2..3
 
 # Everything else in the staging directory is content, so keep the build tooling out of the result
 exclude:

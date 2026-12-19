@@ -79,10 +79,59 @@ LATEST_RELEASE = f"""<div class="technolinator-latest-release">
 
 """
 
+# Table of contents below the headline of longer pages, kramdown fills it from the headings
+TOC = """{: .no_toc }
+
+<details open markdown="block">
+  <summary>
+    On this page
+  </summary>
+  {: .text-delta }
+1. TOC
+{:toc}
+</details>
+
+"""
+TOC_MIN_SECTIONS = 3
+
 LINK_RE = re.compile(r'(\]\()([^)\s]+)((?:\s+"[^"]*")?\))')
 INLINE_CODE_RE = re.compile(r'(`[^`]*`)')
 FENCE_RE = re.compile(r'^\s*(```|~~~)')
 EXTERNAL_RE = re.compile(r'^([a-zA-Z][a-zA-Z0-9+.-]*:|//)')
+ALERT_RE = re.compile(r'^(\s*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$')
+SECTION_RE = re.compile(r'^## ')
+
+
+def convert_alerts(text: str) -> str:
+    """
+    Turns GitHub alerts (`> [!NOTE]` as first line of a blockquote) into the callouts of the theme,
+    which kramdown styles via a block IAL in front of the blockquote, see `callouts` in _config.yml.
+    """
+    out = []
+    in_fence = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        match = None if in_fence else ALERT_RE.match(line)
+        if not match:
+            out.append(line)
+            continue
+        indent, kind = match.groups()
+        if out and out[-1].strip():
+            out.append("")  # an IAL needs to start a block
+        out.append(f"{indent}{{: .{kind.lower()} }}")
+    return "\n".join(out) + "\n"
+
+
+def count_sections(text: str) -> int:
+    count = 0
+    in_fence = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and SECTION_RE.match(line):
+            count += 1
+    return count
 
 
 def slug_of(md_file: str) -> str:
@@ -156,11 +205,14 @@ class Rewriter:
 
 def write_page(stage: Path, rewriter: Rewriter, md_file: str, meta: dict) -> None:
     body = rewriter.rewrite((REPO_ROOT / md_file).read_text(encoding="utf-8"), md_file)
+    body = convert_alerts(body)
+    headline, separator, rest = body.partition("\n")
+    if not headline.startswith("# "):
+        raise SystemExit(f"{md_file} is expected to start with a headline")
     if md_file == HOME["file"]:
-        headline, separator, rest = body.partition("\n")
-        if not headline.startswith("# "):
-            raise SystemExit(f"{md_file} is expected to start with a headline")
         body = headline + separator + "\n" + LATEST_RELEASE + rest.lstrip("\n")
+    elif count_sections(body) >= TOC_MIN_SECTIONS:
+        body = headline + separator + TOC + rest.lstrip("\n")
     target = stage / md_file
     target.parent.mkdir(parents=True, exist_ok=True)
     meta = {

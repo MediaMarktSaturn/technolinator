@@ -1,18 +1,24 @@
-# Deployment Configuration
+# Deployment configuration
 
-The Technolinator app has a significant resource demand, as the native build systems of all supported languages and frameworks are used by cdxgen.
-So it builds up local repository caches demanding disc space and when running multiple analysis in parallel, CPU and memory are stressed as well.
+Example of running Technolinator on Kubernetes, for operators planning a production deployment. The configuration parameters themselves are described in [Runtime configuration](Runtime_Config.md).
 
-We're running Technolinator on Kubernetes (alongside with Dependency-Track), therefore our generic application Helm Chart can be used.
-Please read an example deployment configuration using [FluxCD](https://fluxcd.io):
+## Resource demand
 
-For guidance on how to register and install the GitHub app, please follow the [getting started guide](Getting_Started.md#2-register-the-github-app), which builds upon the [Quarkus GitHub App docs](https://docs.quarkiverse.io/quarkus-github-app/dev/register-github-app.html).
+Technolinator has a significant resource demand, as cdxgen uses the native build systems of all supported languages and frameworks.
+They build up local repository caches that need disk space, and running multiple analyses in parallel stresses CPU and memory as well. The example below therefore requests 6 GiB of memory and a 50 GiB volume.
 
-Btw: There's also a nice Helm chart for hosting Dependency-Track on Kubernetes available [here](https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/dependency-track).
+## Deployment options
 
-If Kubernetes doesn't fit your use case or you'd like something simpler, there's also a sample [docker compose file](/docs/docker-compose/docker-compose.sample.yml) and an accompanying [sample.env](/docs/docker-compose/sample.env) available.
+* **Kubernetes:** we run Technolinator alongside Dependency-Track on Kubernetes, using our generic [application Helm chart](https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/application). The sections below show an example deployment using [FluxCD](https://fluxcd.io).
+* **Docker compose:** if Kubernetes doesn't fit your use case or you'd like something simpler, use the sample [docker compose file](/docs/docker-compose/docker-compose.sample.yml) with the accompanying [sample.env](/docs/docker-compose/sample.env).
+
+To register and install the GitHub app, follow the [getting started guide](Getting_Started.md#2-register-the-github-app), which builds upon the [Quarkus GitHub App docs](https://docs.quarkiverse.io/quarkus-github-app/dev/register-github-app.html).
+
+There's also a [Helm chart for hosting Dependency-Track](https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/dependency-track) on Kubernetes.
 
 ## HelmRepository
+
+Registers the chart repository:
 
 ```yaml
 ---
@@ -28,7 +34,7 @@ spec:
 
 ## HelmRelease
 
-We're providing a Helm chart for common application deployments [here](https://github.com/MediaMarktSaturn/helm-charts/tree/main/charts/application), that can easily be used to run Technolinator on Kubernetes:
+Deploys Technolinator with the application chart. Adjust image, resources and the optional parts to your environment:
 
 ```yaml
 ---
@@ -78,7 +84,7 @@ spec:
       runAsGroup: 101
       fsGroup: 101
       fsGroupChangePolicy: Always
-    volumeMounts: # Optional, without PVC it's transient cached on the pods file system
+    volumeMounts: # Optional, without PVC the caches are transient on the pod's file system
       - name: data
         pvcName: technolinator-data
         mountPath: /data
@@ -88,6 +94,8 @@ spec:
 ```
 
 ## ConfigMap
+
+Optional, restricts the analysis to the listed repositories (see `APP_ENABLED_REPOS`):
 
 ```yaml
 ---
@@ -106,7 +114,10 @@ data:
     for-analyzing-everything,
     thats-configured-for-GH-events,
 ```
+
 ## Secret
+
+The credentials, stored here encrypted with [SOPS](https://github.com/getsops/sops). See [Runtime configuration](Runtime_Config.md) for their meaning; `ARTIFACTORY_USER` and `ARTIFACTORY_PASSWORD` are optional, they only serve as example credentials for a private package repository (see [Adoption](Adoption.md)).
 
 ```yaml
 ---
@@ -129,6 +140,8 @@ sops:
 
 ## PVC
 
+Persists the build tool caches across pod restarts:
+
 ```yaml
 ---
 apiVersion: v1
@@ -138,7 +151,7 @@ metadata:
   namespace: app
 spec:
   accessModes:
-    - ReadWriteOnce # Only possible, when all app instances run on the same node, this example uses a single replica.
+    - ReadWriteOnce # Only possible when all app instances run on the same node, this example uses a single replica.
   storageClassName: regional-storage
   resources:
     requests:
@@ -146,6 +159,11 @@ spec:
 ```
 
 ## Ingress
+
+Exposes the webhook endpoint to GitHub only.
+
+> [!WARNING]
+> `/analyze` and `/housekeeping` are not protected at all, and `/q` exposes the Quarkus management endpoints. Make sure none of them is reachable from the outside, as the `server-snippet` below does.
 
 ```yaml
 ---
@@ -156,7 +174,7 @@ metadata:
   namespace: app
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "5m" # GitHub push payloads become that big.
-    # access is secured by the GitHub app library, but Quarkus info endpoint would be accessible.
+    # access is secured by the GitHub app library, but the Quarkus info endpoint would be accessible.
     # /analyze and /housekeeping are not protected at all, so they must not be reachable from the outside either
     nginx.ingress.kubernetes.io/server-snippet: |-
       location /q {
