@@ -90,7 +90,8 @@ class FlutterHelperTest {
 
         var overlay = scratch.resolve("flutter-3.44.1");
         // big and read-only parts are links to the installed SDK
-        assertThat(Files.isSymbolicLink(overlay.resolve("bin/cache"))).isTrue();
+        assertThat(Files.isSymbolicLink(overlay.resolve("bin/cache/dart-sdk"))).isTrue();
+        assertThat(Files.isSymbolicLink(overlay.resolve("bin/cache/flutter_tools.snapshot"))).isTrue();
         assertThat(Files.isSymbolicLink(overlay.resolve(".git"))).isTrue();
         assertThat(Files.isSymbolicLink(overlay.resolve("version"))).isTrue();
         assertThat(Files.isSymbolicLink(overlay.resolve("packages/flutter"))).isTrue();
@@ -108,6 +109,57 @@ class FlutterHelperTest {
         assertThat(sdk.resolve("packages/flutter_tools/gradle/.gradle")).doesNotExist();
         assertThat(sdk.resolve("packages/flutter_tools/gradle/build-output")).doesNotExist();
         assertThat(Files.readString(sdk.resolve("bin/flutter"))).contains("original launcher");
+    }
+
+    @Test
+    void isolatesFlutterCacheMetadataWritesFromTheSharedSdkAndOtherAnalyses() throws Exception {
+        var sourceCache = sdk.resolve("bin/cache");
+        Files.writeString(sourceCache.resolve("flutter.version.json"), "{\"initial\":true}\n");
+        Files.writeString(sourceCache.resolve("libimobiledevice.stamp"), "cached\n");
+        Files.writeString(sourceCache.resolve("dart-sdk/bin/dart"), """
+            #!/bin/sh
+            set -eu
+            cache="$FLUTTER_ROOT/bin/cache"
+            test "$(cat "$cache/libimobiledevice.stamp")" = cached
+            test "$(cat "$cache/flutter.version.json")" = '{"initial":true}'
+            printf 'updated\\n' > "$cache/libimobiledevice.stamp"
+            printf 'created\\n' > "$cache/libusbmuxd.stamp"
+            printf '{"updated":true}\\n' > "$cache/flutter.version.json"
+            """);
+        for (var entry : List.of(sourceCache.resolve("libimobiledevice.stamp"), sourceCache.resolve("flutter.version.json"), sourceCache)) {
+            assertThat(entry.toFile().setWritable(false, false)).isTrue();
+        }
+
+        try {
+            var setup = run(repo, "--setup", "3.44.1");
+            assertThat(setup.exitCode()).as(setup.output()).isZero();
+
+            var overlay = scratch.resolve("flutter-3.44.1");
+            var process = new ProcessBuilder(overlay.resolve("bin/flutter").toString(), "pub", "get")
+                .directory(repo.toFile()).redirectErrorStream(true).start();
+            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+            assertThat(process.exitValue()).as(output).isZero();
+
+            var overlayCache = overlay.resolve("bin/cache");
+            assertThat(overlayCache.resolve("libimobiledevice.stamp")).hasContent("updated\n");
+            assertThat(overlayCache.resolve("libusbmuxd.stamp")).hasContent("created\n");
+            assertThat(overlayCache.resolve("flutter.version.json")).hasContent("{\"updated\":true}\n");
+            assertThat(sourceCache.resolve("libimobiledevice.stamp")).hasContent("cached\n");
+            assertThat(sourceCache.resolve("libusbmuxd.stamp")).doesNotExist();
+            assertThat(sourceCache.resolve("flutter.version.json")).hasContent("{\"initial\":true}\n");
+
+            scratch = Files.createDirectory(temp.resolve("another-analysis"));
+            handover = Files.createFile(scratch.resolve("env"));
+            var second = run(repo, "--setup", "3.44.1");
+
+            assertThat(second.exitCode()).as(second.output()).isZero();
+            var secondCache = scratch.resolve("flutter-3.44.1/bin/cache");
+            assertThat(secondCache.resolve("libimobiledevice.stamp")).hasContent("cached\n");
+            assertThat(secondCache.resolve("libusbmuxd.stamp")).doesNotExist();
+        } finally {
+            assertThat(sourceCache.toFile().setWritable(true)).isTrue();
+        }
     }
 
     @Test

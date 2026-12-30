@@ -13,7 +13,7 @@
 #
 # The installed Flutter SDKs are read-only and shared by all analyses, but Flutter wants to write into its SDK.
 # So each analysis gets an overlay in its scratch directory, which is made of symbolic links to the installed SDK,
-# except for the few folders written to (see below). That costs a few kilobytes, instead of several gigabytes for a copy.
+# except for writable directories and cache metadata. That avoids copying several gigabytes of SDK artifacts.
 #
 # Directly runs the Flutter tool, instead of the bin/flutter script of the SDK, as that one updates stamps in the SDK on every call.
 set -euo pipefail
@@ -45,6 +45,21 @@ link_children() {
     shopt -u dotglob nullglob
 }
 
+build_cache_overlay() {
+    local src=$1 dst=$2 entry name
+    mkdir -p "$dst"
+    shopt -s dotglob nullglob
+    for entry in "$src"/*; do
+        name=${entry##*/}
+        # The Flutter snapshot rewrites artifact stamps and version metadata even when bypassing bin/flutter.
+        case "$name" in
+            *.stamp|flutter.version.json) install -m 0644 "$entry" "$dst/$name" ;;
+            *) ln -s "$entry" "$dst/$name" ;;
+        esac
+    done
+    shopt -u dotglob nullglob
+}
+
 # Hands a variable over to cdxgen
 register() {
     if [[ -n ${TECHNOLINATOR_ENV:-} ]]; then
@@ -58,7 +73,8 @@ build_overlay() {
     # the Android project, so Gradle creates .gradle, build and .kotlin in it. bin holds the launcher we replace.
     mkdir -p "$overlay/bin" "$overlay/packages/flutter_tools/gradle"
     link_children "$src" "$overlay" bin packages
-    link_children "$src/bin" "$overlay/bin" flutter dart
+    link_children "$src/bin" "$overlay/bin" flutter dart cache
+    build_cache_overlay "$src/bin/cache" "$overlay/bin/cache"
     link_children "$src/packages" "$overlay/packages" flutter_tools
     link_children "$src/packages/flutter_tools" "$overlay/packages/flutter_tools" gradle
     link_children "$src/packages/flutter_tools/gradle" "$overlay/packages/flutter_tools/gradle" .gradle build .kotlin
