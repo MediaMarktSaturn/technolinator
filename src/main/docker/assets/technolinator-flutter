@@ -5,6 +5,7 @@
 #   technolinator-flutter <version> [directory...]
 #       Sets up the given Flutter version, runs `flutter pub get` in each directory (default: the current one) and
 #       hands FLUTTER_ROOT, FLUTTER_SDK and PUB_CACHE over to cdxgen, so its Gradle run for the Android part finds them.
+#       Links the plugin pods for ios/ and macos/ Podfiles like `pod install` does, as a Podfile.lock refers to them.
 #       Directories are relative to the current one, which is the analysed folder, and must contain a pubspec.yaml.
 #
 #   technolinator-flutter --setup <version>
@@ -135,11 +136,33 @@ resolve_directories() {
     done
 }
 
+# A Podfile.lock refers to the plugin pods by `.symlinks/plugins/<plugin>`, which only `pod install` creates through the
+# podhelper of Flutter. cdxgen doesn't run `pod install` if there's a Podfile.lock, so the links are created like podhelper does.
+link_pod_plugins() {
+    local dir=$1 platform target
+    [[ -f $dir/.flutter-plugins-dependencies ]] || return 0
+    for platform in ios macos; do
+        target="$dir/$platform/.symlinks/plugins"
+        # leave existing links alone, and never write through symbolic links that might lead outside of the analysed folder
+        [[ -f $dir/$platform/Podfile && ! -L $dir/$platform && ! -e $dir/$platform/.symlinks && ! -L $dir/$platform/.symlinks ]] || continue
+        mkdir -p -- "$target"
+        python3 - "$dir/.flutter-plugins-dependencies" "$platform" "$target" <<'EOF'
+import json, os, re, sys
+dependencies, platform, target = sys.argv[1:]
+for plugin in json.load(open(dependencies)).get("plugins", {}).get(platform, []):
+    name, path = plugin.get("name", ""), plugin.get("path", "")
+    if re.fullmatch(r"[A-Za-z0-9_]+", name) and os.path.isabs(path):
+        os.symlink(path, os.path.join(target, name))
+EOF
+    done
+}
+
 pub_get() {
     local dir props
     for dir in "$@"; do
         echo "technolinator-flutter: flutter pub get in $dir" >&2
         (cd -- "$dir" && "$overlay/bin/flutter" pub get)
+        link_pod_plugins "$dir"
         # Flutter writes the location of its SDK to android/local.properties, Gradle needs the Android SDK there as well
         props="$dir/android/local.properties"
         if [[ -d $dir/android && -n ${ANDROID_HOME:-} ]] && ! grep -qs '^sdk.dir=' "$props"; then
