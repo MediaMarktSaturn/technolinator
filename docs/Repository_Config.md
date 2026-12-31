@@ -165,4 +165,6 @@ prepare:
 
 The checkout must be able to resolve all dependencies from public package repositories. Android modules and their dependencies are not excluded.
 
+cdxgen currently includes CocoaPods dependencies from only the first Podfile it processes. If a Flutter project has both iOS and macOS Podfiles, the SBOM may omit the CocoaPods dependencies for one of those platforms.
+
 See [Adoption](Adoption.md#flutter-and-android-sdks) for providing further versions and how the SDKs are shared between analyses.

@@ -168,6 +168,12 @@ commandTests:
       expectedOutput:
           - 'Bundler version 2.*'
 
+    - name: "rsync available for CocoaPods"
+      command: 'rsync'
+      args: ["--version"]
+      expectedOutput:
+          - 'rsync\s+version .*'
+
     - name: "Java 17 available"
       command: '$JAVA17_HOME/bin/java'
       args: ["--version"]
