@@ -70,7 +70,7 @@ runs:
       if: ${{ inputs.cdxgen_version != '' }}
       run: |
         echo "Install cdxgen using npm"
-        npm install -g @cyclonedx/cdxgen@${CDXGEN_VERSION}
+        npm install -g @cdxgen/cdxgen@${CDXGEN_VERSION}
 
     - shell: bash
       env:

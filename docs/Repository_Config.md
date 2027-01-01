@@ -165,4 +165,8 @@ prepare:
 
 The checkout must be able to resolve all dependencies from public package repositories. Android modules and their dependencies are not excluded.
 
+A committed `Podfile.lock` refers to the plugin pods through `ios/.symlinks/plugins` (or `macos/`), which normally only `pod install` creates. `technolinator-flutter <version> <dirs>` creates these links after `flutter pub get` unless `.symlinks` already exists; with `--setup`, run `pod install` yourself if needed.
+
+cdxgen currently includes CocoaPods dependencies from only the first Podfile it processes. If a Flutter project has both iOS and macOS Podfiles, the SBOM may omit the CocoaPods dependencies for one of those platforms.
+
 See [Adoption](Adoption.md#flutter-and-android-sdks) for providing further versions and how the SDKs are shared between analyses.

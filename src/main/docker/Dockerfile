@@ -56,7 +56,7 @@ RUN \
     microdnf install --nodocs -y tzdata && \
     ln -fs /usr/share/zoneinfo/UTC /etc/localtime && \
     microdnf install --nodocs -y which tar xz openssl ca-certificates zip unzip findutils fontconfig glibc-langpack-en git python3 pip php php-cli php-zip php-json libatomic && \
-    microdnf install --nodocs -y ruby ruby-devel rubygem-bundler gcc gcc-c++ make redhat-rpm-config && \
+    microdnf install --nodocs -y ruby ruby-devel rubygem-bundler gcc gcc-c++ make redhat-rpm-config rsync && \
     microdnf clean all -y
 
 # composer, taken from its official image instead of downloading the installer and the phar at build time
@@ -92,7 +92,7 @@ ENV LANG='en_US.UTF-8' LANGUAGE='en_US:en' LC_ALL='en_US.UTF-8'
 RUN \
     export PATH="$PATH:$NODE_HOME/bin" && \
     npm install @appthreat/atom-parsetools && \
-    npm install -g @cyclonedx/cdxgen@"$CDXGEN_VERSION" && \
+    npm install -g @cdxgen/cdxgen@"$CDXGEN_VERSION" && \
     npm install -g @cdxgen/cdxgen-plugins-bin@"$CDXGEN_PLUGINS_VERSION" && \
     curl -sLO https://github.com/AppThreat/atom/releases/latest/download/atom-amd64 && \
     chmod a+x atom-amd64 && mv atom-amd64 /usr/bin/atom

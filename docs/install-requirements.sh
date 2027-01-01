@@ -12,7 +12,7 @@
 #   BIN_DIR                  target directory for (links to) the binaries (default: $HOME/.local/bin)
 #   DATA_DIR                 directory for npm packages and the depscan virtualenv
 #                            (default: ${XDG_DATA_HOME:-$HOME/.local/share}/technolinator)
-#   CDXGEN_VERSION           @cyclonedx/cdxgen npm version (default: latest)
+#   CDXGEN_VERSION           @cdxgen/cdxgen npm version (default: latest)
 #   CDXGEN_PLUGINS_VERSION   @cdxgen/cdxgen-plugins-bin npm version (default: latest)
 #   GRYPE_VERSION            anchore/grype release, with or without v-prefix (default: latest)
 #   SBOMQS_VERSION           interlynk-io/sbomqs release, with or without v-prefix (default: latest)
@@ -95,7 +95,7 @@ install_cdxgen() {
     need npm
     local version="${CDXGEN_VERSION:-latest}" plugins_version="${CDXGEN_PLUGINS_VERSION:-latest}"
     info "Installing cdxgen $version and cdxgen-plugins-bin $plugins_version into $NPM_PREFIX"
-    npm install -g --prefix "$NPM_PREFIX" "@cyclonedx/cdxgen@$version"
+    npm install -g --prefix "$NPM_PREFIX" "@cdxgen/cdxgen@$version"
     npm install -g --prefix "$NPM_PREFIX" "@cdxgen/cdxgen-plugins-bin@$plugins_version"
     # npm places the executables of global packages into <prefix>/bin, link them into BIN_DIR
     local cmd

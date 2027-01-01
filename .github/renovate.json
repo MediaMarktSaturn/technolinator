@@ -47,7 +47,7 @@
       "matchStrings": [
         "CDXGEN_VERSION: '(?<currentValue>.*?)'"
       ],
-      "depNameTemplate": "@cyclonedx/cdxgen",
+      "depNameTemplate": "@cdxgen/cdxgen",
       "datasourceTemplate": "npm"
     },
     {

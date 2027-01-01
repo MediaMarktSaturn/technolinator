@@ -195,6 +195,28 @@ class FlutterHelperTest {
     }
 
     @Test
+    void linksPluginPodsReferencedByThePodfileLock() throws Exception {
+        var plugin = Files.createDirectories(temp.resolve("pub-cache/cloud_functions"));
+        Files.createDirectory(repo.resolve("ios"));
+        Files.writeString(repo.resolve("ios/Podfile"), "platform :ios\n");
+        Files.createDirectory(repo.resolve("macos"));
+        Files.writeString(repo.resolve("macos/Podfile"), "platform :osx\n");
+        Files.createDirectories(repo.resolve("macos/.symlinks/plugins"));
+        Files.writeString(repo.resolve(".flutter-plugins-dependencies"), """
+            {"plugins": {"ios": [{"name": "cloud_functions", "path": "%s"}, {"name": "../escape", "path": "%s"}, {"name": "relative", "path": "x"}],
+                         "macos": [{"name": "cloud_functions", "path": "%s"}]}}
+            """.formatted(plugin, plugin, plugin));
+
+        run(repo, "3.44.1", ".");
+
+        assertThat(Files.readSymbolicLink(repo.resolve("ios/.symlinks/plugins/cloud_functions"))).isEqualTo(plugin);
+        try (var links = Files.list(repo.resolve("ios/.symlinks/plugins"))) {
+            assertThat(links).hasSize(1);
+        }
+        assertThat(repo.resolve("macos/.symlinks/plugins")).isEmptyDirectory();
+    }
+
+    @Test
     void keepsExistingAndroidSdkLocation() throws Exception {
         Files.createDirectory(repo.resolve("android"));
         Files.writeString(repo.resolve("android/local.properties"), "sdk.dir=/somewhere\n");

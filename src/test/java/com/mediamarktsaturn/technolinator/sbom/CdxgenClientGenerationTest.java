@@ -86,7 +86,8 @@ class CdxgenClientGenerationTest {
         // Then
         assertThat(result).isInstanceOfSatisfying(Result.Success.class, s -> {
             assertThat(s.result()).isInstanceOfSatisfying(CdxgenClient.SBOMGenerationResult.Yield.class, yield -> {
-                assertThat(yield.sbom().getMetadata().getComponent().getName()).isEqualTo("multi-mode");
+                // since cdxgen 13, the Maven project is the root component of a mixed project, not the --project-name
+                assertThat(yield.sbom().getMetadata().getComponent().getName()).isEqualTo("examiner");
 
                 assertThat(yield.sbom().getComponents()).flatExtracting(Component::getName).contains("husky", "quarkus-smallrye-health");
             });
