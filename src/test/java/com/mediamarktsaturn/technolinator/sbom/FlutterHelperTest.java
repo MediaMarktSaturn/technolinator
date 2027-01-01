@@ -195,8 +195,32 @@ class FlutterHelperTest {
     }
 
     @Test
-    void linksPluginPodsReferencedByThePodfileLock() throws Exception {
-        var plugin = Files.createDirectories(temp.resolve("pub-cache/cloud_functions"));
+    void keepsCachedPluginPodspecsInsideTheScanRoot() throws Exception {
+        var plugin = Files.createDirectories(scratch.resolve("pub-cache/hosted/pub.dev/example_plugin-1.0.0"));
+        Files.writeString(plugin.resolve("pubspec.yaml"), "name: example_plugin\n");
+        Files.createDirectory(plugin.resolve("darwin"));
+        Files.writeString(plugin.resolve("darwin/example_plugin.podspec"), "require 'yaml'\n");
+        Files.createSymbolicLink(plugin.resolve("manifest"), Path.of("pubspec.yaml"));
+        Files.createDirectory(repo.resolve("ios"));
+        Files.writeString(repo.resolve("ios/Podfile"), "platform :ios\n");
+        Files.writeString(repo.resolve(".flutter-plugins-dependencies"), """
+            {"plugins": {"ios": [{"name": "example_plugin", "path": "%s/"}]}}
+            """.formatted(plugin));
+
+        var result = run(repo, "3.44.1", ".");
+
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        var prepared = repo.resolve("ios/.symlinks/plugins/example_plugin");
+        var podspec = prepared.resolve("darwin/example_plugin.podspec").toRealPath();
+        assertThat(podspec.startsWith(repo.toRealPath())).isTrue();
+        assertThat(podspec).hasContent("require 'yaml'\n");
+        assertThat(prepared.resolve("pubspec.yaml")).hasContent("name: example_plugin\n");
+        assertThat(Files.readSymbolicLink(prepared.resolve("manifest"))).isEqualTo(Path.of("pubspec.yaml"));
+    }
+
+    @Test
+    void linksLocalPluginPodsReferencedByThePodfileLock() throws Exception {
+        var plugin = Files.createDirectories(repo.resolve("packages/cloud_functions"));
         Files.createDirectory(repo.resolve("ios"));
         Files.writeString(repo.resolve("ios/Podfile"), "platform :ios\n");
         Files.createDirectory(repo.resolve("macos"));
