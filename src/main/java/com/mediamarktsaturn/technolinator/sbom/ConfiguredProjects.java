@@ -61,6 +61,15 @@ public final class ConfiguredProjects {
     }
 
     /**
+     * @return the name of the project representing the repository as a whole: the parent project (named like the repository)
+     * if the configuration describes several modules, or else the only project there is, which might have a configured name
+     */
+    public static String repositoryProjectName(String repoName, Optional<TechnolinatorConfig> config) {
+        var paths = configPaths(config);
+        return paths.size() == 1 ? projectName(repoName, paths.getFirst()) : repoName;
+    }
+
+    /**
      * @return the names of all projects an analysis of the repository with the given configuration (if any) uploads a BOM for,
      * that are the modules described by the configuration, or the repository itself if there is none
      */

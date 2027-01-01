@@ -176,7 +176,7 @@ public class DependencyTrackClient {
                             Project project
                         ) && project instanceof Project.Available p) {
                             Log.infof("Describe and tag project %s for %s", p.projectId(), projectName);
-                            return updateProjectMetaData(p.projectId(), repoDetails, parentProject, commitSha, Optional.empty());
+                            return updateProjectMetaData(p.projectId(), repoDetails, parentProject, commitSha);
                         } else {
                             Log.infof("Cannot describe and tag project %s: %s", projectName, r);
                             return Uni.createFrom().voidItem();
@@ -314,7 +314,7 @@ public class DependencyTrackClient {
                         .call(lookupResult -> {
                             if (lookupResult instanceof Result.Success<Project> lookedupProject) {
                                 if (lookedupProject.result() instanceof Project.Available lookedupParent) {
-                                    return updateProjectMetaData(lookedupParent.projectId(), repoDetails, Project.none(), commitSha, Optional.empty());
+                                    return updateProjectMetaData(lookedupParent.projectId(), repoDetails, Project.none(), commitSha);
                                 }
                             }
                             Log.errorf("Could not lookup parent project named %s in version %s", repoDetails.name(), repoDetails.version());
@@ -352,7 +352,10 @@ public class DependencyTrackClient {
                         Log.warnf("Projects %s commit %s doesn't match versions %s commit %s", a.projectId(), a.commitSha().get(), version, commitSha.get());
                     } else {
                         // commit hashes match, let's update the project with the given version
-                        return updateProjectMetaData(a.projectId(), repoDetails, Project.none(), commitSha, Optional.of(version))
+                        var projectDetails = createProjectBaseData(repoDetails, commitSha, Optional.of(version));
+                        // given tags replace all existing ones, but those of the upload (e.g. the quality score) aren't known here
+                        projectDetails.remove("tags");
+                        return patchProjectMetaData(a.projectId(), projectDetails)
                             .replaceWith(result);
                     }
                 }
@@ -898,8 +901,8 @@ public class DependencyTrackClient {
             .onFailure().recoverWithItem(false);
     }
 
-    Uni<Void> updateProjectMetaData(String projectUUID, RepositoryDetails repoDetails, Project parentProject, Optional<String> commitSha, Optional<String> version) {
-        var projectDetails = createProjectBaseData(repoDetails, commitSha, version);
+    Uni<Void> updateProjectMetaData(String projectUUID, RepositoryDetails repoDetails, Project parentProject, Optional<String> commitSha) {
+        var projectDetails = createProjectBaseData(repoDetails, commitSha, Optional.empty());
         if (parentProject instanceof Project.Available parent) {
             projectDetails.put("parent", JsonObject.of("uuid", parent.projectId()));
         }
