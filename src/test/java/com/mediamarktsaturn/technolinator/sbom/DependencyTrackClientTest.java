@@ -702,6 +702,8 @@ class DependencyTrackClientTest {
             var json = new JsonObject(patch.getBodyAsString());
             assertThat(json.getBoolean("active")).isTrue();
             assertThat(json.getString("description")).hasToString("#7654321# v23.5 | Version me, plenty");
+            // given tags would replace the ones of the upload
+            assertThat(json.containsKey("tags")).isFalse();
         });
     }
 

@@ -13,6 +13,7 @@ import com.mediamarktsaturn.technolinator.git.RepositoryDetails;
 import com.mediamarktsaturn.technolinator.git.RepositoryService;
 import com.mediamarktsaturn.technolinator.report.FailureReporter;
 import com.mediamarktsaturn.technolinator.sbom.CdxgenClient;
+import com.mediamarktsaturn.technolinator.sbom.ConfiguredProjects;
 import com.mediamarktsaturn.technolinator.sbom.DependencyTrackClient;
 import com.mediamarktsaturn.technolinator.sbom.Project;
 import com.mediamarktsaturn.technolinator.sbom.SbomqsClient;
@@ -161,7 +162,8 @@ public class AnalysisProcessHandler {
 
     public Uni<Result<Project>> onRelease(ReleaseEvent event, Command.Metadata metadata) {
         var repoDetails = repoService.getRepositoryDetails(event);
-        return dtrackClient.appendVersionInfo(repoDetails, event.ref(), metadata.commitSha());
+        var projectName = ConfiguredProjects.repositoryProjectName(repoDetails.name(), event.config());
+        return dtrackClient.appendVersionInfo(repoDetails.withName(projectName), event.ref(), metadata.commitSha());
     }
 
     /**

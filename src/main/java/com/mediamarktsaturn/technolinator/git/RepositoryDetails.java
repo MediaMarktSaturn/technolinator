@@ -12,6 +12,10 @@ public record RepositoryDetails(
     String vcsUrl,
     List<String> topics
 ) {
+    public RepositoryDetails withName(String newName) {
+        return new RepositoryDetails(newName, version, description, websiteUrl, vcsUrl, topics);
+    }
+
     public RepositoryDetails withAdditionalTopics(String... addTopics) {
         var allTopics = new ArrayList<>(topics);
         allTopics.addAll(Arrays.asList(addTopics));
